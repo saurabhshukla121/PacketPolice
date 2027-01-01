@@ -89,6 +89,16 @@ name = "tattle-core"
 version = "0.1.0"
 
 [[package]]
+name = "tattle-guard"
+version = "0.1.0"
+dependencies = [
+ "tattle-core",
+ "tattle-win",
+ "windows-service",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "tattle-service"
 version = "0.1.0"
 dependencies = [

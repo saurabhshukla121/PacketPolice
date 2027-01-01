@@ -116,10 +116,15 @@ impl StateDir {
     /// The user's own off switch.
     pub fn hold(&self) -> io::Result<()> { write_to_disk(&self.file("hold"), b"") }
 
-    /// Forgets the off switch, past failures and the loaded marker.
-    pub fn clear_holds(&self) -> io::Result<()> {
+    /// Forgets the off switch and past failures.
+    pub fn forgive(&self) -> io::Result<()> {
         remove(&self.file("hold"))?;
-        remove(&self.file("failures"))?;
+        remove(&self.file("failures"))
+    }
+
+    /// Also forgets the loaded marker. Only for when the driver is not loaded.
+    pub fn clear_holds(&self) -> io::Result<()> {
+        self.forgive()?;
         self.clear_loaded()
     }
 
@@ -338,6 +343,9 @@ mod tests {
         for s in 1..=3 { t.add_failure(UNIX_EPOCH + Duration::from_secs(s)).unwrap(); }
         let s = t.load_state().unwrap();
         assert!(s.marker && s.held && s.failures.len() == 3, "{s:?}");
+        t.forgive().unwrap();
+        let s = t.load_state().unwrap();
+        assert!(s.marker && !s.held && s.failures.is_empty(), "the marker belongs to the loaded driver: {s:?}");
         t.clear_holds().unwrap();
         assert_eq!(t.load_state().unwrap(), LoadState::default());
     }

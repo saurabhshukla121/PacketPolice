@@ -1,0 +1,16 @@
+[package]
+name = "tattle-guard"
+description = "Restores the internet when the filtering service fails; also the on and off switch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tattle-core = { path = "../tattle-core" }
+tattle-win = { path = "../tattle-win" }
+windows-service = "0.8.1"
+
+[dependencies.windows-sys]
+version = "0.101.0"
+features = ["Win32_UI_Shell"]
