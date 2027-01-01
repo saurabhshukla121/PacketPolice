@@ -61,6 +61,32 @@ impl DataDir {
     }
 }
 
+/// Notices when the rules were saved.
+pub struct Watch { data: DataDir, used: Option<(u64, SystemTime)>, refused: Option<(u64, SystemTime)> }
+
+impl Watch {
+    /// Call it before reading the rules for the first time.
+    pub fn new(data: &DataDir) -> Self { Self { used: data.stamp(), refused: None, data: data.clone() } }
+
+    /// New rules, or once why they cannot be used. None if there is nothing new.
+    pub fn look(&mut self) -> Option<Result<Ruleset, String>> {
+        let now = self.data.stamp();
+        if now == self.used { return None; }
+        match self.data.read_rules() {
+            Ok(r) => {
+                (self.used, self.refused) = (now, None);
+                Some(Ok(r))
+            }
+            // It is tried again each time, as another program may just have the file open.
+            Err(_) if now == self.refused => None,
+            Err(e) => {
+                self.refused = now;
+                Some(Err(e))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -133,5 +159,20 @@ pub(crate) mod tests {
         fs::create_dir(t.dir.join("rules.json.new")).unwrap();
         assert!(t.save_rules(&with(2)).is_err());
         assert_eq!(t.load_rules(), (with(1), None));
+    }
+
+    #[test]
+    fn new_rules_are_noticed_and_damaged_ones_reported_once() {
+        let t = Temp::new("watch");
+        let mut w = Watch::new(&t);
+        assert_eq!(w.look(), None);
+        t.save_rules(&with(1)).unwrap();
+        assert_eq!(w.look(), Some(Ok(with(1))));
+        assert_eq!(w.look(), None);
+        fs::write(t.dir.join("rules.json"), "{ not rules").unwrap();
+        assert!(matches!(w.look(), Some(Err(_))));
+        assert_eq!(w.look(), None);
+        t.save_rules(&with(22)).unwrap();
+        assert_eq!(w.look(), Some(Ok(with(22))));
     }
 }

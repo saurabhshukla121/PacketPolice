@@ -77,7 +77,8 @@ pub fn speed_note(speed: &Speed) -> Option<String> {
 }
 
 /// Runs until the driver is shut down (`Ok`) or cannot be understood or reached (`Err`).
-pub fn pump(link: &dyn DriverLink, decide: &Decide, busy: &Busy, speed: &Speed) -> Result<(), String> {
+/// `other` gets everything that needs no answer.
+pub fn pump(link: &dyn DriverLink, decide: &Decide, other: &dyn Fn(&Event), busy: &Busy, speed: &Speed) -> Result<(), String> {
     let (mut buf, mut parser, mut failed) = (vec![0u8; 256 * 1024], Parser::default(), 0);
     loop {
         let n = link.read(&mut buf).map_err(|e| format!("reading events: {e}"))?;
@@ -86,7 +87,7 @@ pub fn pump(link: &dyn DriverLink, decide: &Decide, busy: &Busy, speed: &Speed) 
         busy.begin(awake());
         let result = (|| {
             for event in parser.push(&buf[..n])? {
-                let Event::New(conn) = event else { continue };
+                let Event::New(conn) = event else { other(&event); continue };
                 let queued = read_at.elapsed();
                 let Some(verdict) = decide(&conn) else { continue };
                 let decided = read_at.elapsed();
@@ -163,14 +164,14 @@ mod tests {
     }
 
     fn run(link: &Fake, decide: &Decide) -> Result<(), String> {
-        pump(link, decide, &Busy::default(), &Speed::default())
+        pump(link, decide, &|_| {}, &Busy::default(), &Speed::default())
     }
 
     #[test]
     fn answers_every_connection_once() {
         let link = Fake::new(&connections(1..=10_000), 4093);
         let speed = Speed::default();
-        pump(&link, &|_| Some(Verdict::Accept), &Busy::default(), &speed).unwrap();
+        pump(&link, &|_| Some(Verdict::Accept), &|_| {}, &Busy::default(), &speed).unwrap();
         assert_eq!(link.answered(), (1..=10_000).collect::<Vec<_>>());
         assert!(speed.total(0.95).unwrap() < Duration::from_secs(1));
     }
@@ -183,9 +184,21 @@ mod tests {
     }
 
     #[test]
+    fn other_events_are_passed_on_in_order() {
+        let mut bytes = connections(1..=1);
+        bytes.extend([0, 2, 0, 0, 0, 1, b'x']); // a log line
+        bytes.extend(connections(2..=2));
+        let seen = Mutex::new(vec![]);
+        let link = Fake::new(&bytes, 1000);
+        pump(&link, &|_| Some(Verdict::Accept), &|e: &Event| seen.lock().unwrap().push((e.clone(), link.answered().len())),
+            &Busy::default(), &Speed::default()).unwrap();
+        assert_eq!(*seen.lock().unwrap(), [(Event::Log(1, "x".into()), 1)]);
+    }
+
+    #[test]
     fn holding_does_not_count_as_busy() {
         let busy = Busy::default();
-        pump(&Fake::new(&connections(1..=3), 1000), &|_| None, &busy, &Speed::default()).unwrap();
+        pump(&Fake::new(&connections(1..=3), 1000), &|_| None, &|_| {}, &busy, &Speed::default()).unwrap();
         assert_eq!(busy.waiting(awake() + Duration::from_secs(60)), Duration::ZERO);
     }
 
@@ -198,7 +211,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
             *l.lock().unwrap() = b.waiting(awake());
             None
-        }, &busy, &Speed::default()).unwrap();
+        }, &|_| {}, &busy, &Speed::default()).unwrap();
         assert!(*longest.lock().unwrap() >= Duration::from_millis(30));
     }
 
@@ -233,7 +246,7 @@ mod tests {
     fn later_events_in_a_batch_count_as_queued() {
         let speed = Speed::default();
         let slow = |_: &NewConn| { std::thread::sleep(Duration::from_millis(5)); Some(Verdict::Accept) };
-        pump(&Fake::new(&connections(1..=3), 1000), &slow, &Busy::default(), &speed).unwrap();
+        pump(&Fake::new(&connections(1..=3), 1000), &slow, &|_| {}, &Busy::default(), &speed).unwrap();
         let last = speed.percentile(1.0).unwrap();
         assert!(last.queued >= Duration::from_millis(10) && last.decide >= Duration::from_millis(5), "{last:?}");
     }
@@ -263,7 +276,7 @@ mod tests {
             while t.elapsed() < Duration::from_micros(300) {}
             Some(Verdict::Accept)
         };
-        for _ in 0..20 { pump(&Fake::new(&connections(1..=1), 1000), &spin, &Busy::default(), &speed).unwrap(); }
+        for _ in 0..20 { pump(&Fake::new(&connections(1..=1), 1000), &spin, &|_| {}, &Busy::default(), &speed).unwrap(); }
         assert!(speed.total(0.05).unwrap() >= Duration::from_micros(300), "{:?}", speed.total(0.05));
     }
 

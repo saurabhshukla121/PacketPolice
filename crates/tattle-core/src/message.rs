@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 const MAX_BODY: usize = 16 << 20;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Flow {
     pub protocol: u8,
     pub local: SocketAddr,
@@ -59,6 +59,8 @@ pub enum Verdict {
 pub enum Command {
     Shutdown,
     Verdict(u64, Verdict),
+    /// Changes the verdict of an open connection, from its next packet on.
+    Update(Flow, Verdict),
     GetTraffic,
     CleanEnded,
 }
@@ -70,6 +72,15 @@ impl Command {
             Command::Verdict(id, verdict) => {
                 let mut b = vec![1];
                 b.extend(id.to_le_bytes());
+                b.push(*verdict as u8);
+                b
+            }
+            Command::Update(f, verdict) => {
+                let mut b = vec![if f.local.is_ipv4() { 2 } else { 3 }, f.protocol];
+                for end in [f.local, f.remote] {
+                    match end.ip() { IpAddr::V4(a) => b.extend(a.octets()), IpAddr::V6(a) => b.extend(a.octets()) }
+                    b.extend(end.port().to_le_bytes());
+                }
                 b.push(*verdict as u8);
                 b
             }
@@ -331,5 +342,18 @@ mod tests {
         assert_eq!(Command::Verdict(0x0102, Verdict::Block).encode(), [1, 2, 1, 0, 0, 0, 0, 0, 0, 5]);
         assert_eq!(Command::GetTraffic.encode(), [6]);
         assert_eq!(Command::CleanEnded.encode(), [8]);
+    }
+
+    #[test]
+    fn update_command_bytes() {
+        let v4 = Command::Update(flow(6, "10.0.0.2:50000", "93.184.216.34:443"), Verdict::Block).encode();
+        assert_eq!(v4, [2, 6, 10, 0, 0, 2, 0x50, 0xC3, 93, 184, 216, 34, 0xBB, 0x01, 5]);
+        let v6 = Command::Update(flow(17, "[fe80::1]:1", "[2001:db8::2]:443"), Verdict::Accept).encode();
+        let mut want = vec![3, 17, 0xFE, 0x80];
+        want.extend([0; 13]);
+        want.extend([1, 1, 0, 0x20, 0x01, 0x0D, 0xB8]);
+        want.extend([0; 11]);
+        want.extend([2, 0xBB, 0x01, 3]);
+        assert_eq!((v6.len(), v6), (39, want));
     }
 }

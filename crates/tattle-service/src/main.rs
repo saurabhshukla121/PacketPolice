@@ -1,16 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The filtering service. In this step it loads the driver and allows everything.
+//! The filtering service: loads the driver and answers it by the user's rules.
+mod asker;
+mod engine;
 mod lifecycle;
 mod platform;
 mod pump;
+mod world;
 
+use asker::Asker;
+use engine::Engine;
 use lifecycle::{failed, start, stop, Started};
 use platform::Windows;
 use std::ffi::OsString;
 use std::sync::{mpsc, Arc};
+use std::thread;
 use std::time::{Duration, SystemTime};
 use tattle_core::message::{NewConn, Verdict};
+use tattle_win::clock::boot_id;
+use tattle_win::data::{DataDir, Watch};
+use tattle_win::dnslog::{clear_dns_cache, DnsLog};
 use tattle_win::host::Host;
+use tattle_win::signature::Signatures;
 use tattle_win::state::StateDir;
 use tattle_win::SERVICE;
 use windows_service::service::ServiceAccess;
@@ -43,8 +53,29 @@ fn service_main(_: Vec<OsString>) {
     state.log("service: starting");
     allow_time_at_shutdown();
 
-    let mut windows = Windows::new(state.clone(), Arc::new(decide), tell);
+    let data = DataDir::installed();
+    let watch = Watch::new(&data);
+    let (rules, complaint) = data.load_rules();
+    let signatures = Arc::new(Signatures::open(&data));
+    let world = Arc::new(world::Windows::new(signatures.clone()));
+    let engine = Arc::new(Engine::new(world.clone(), rules.clone(), boot_id(), |_| {}));
+    let e = engine.clone();
+    match DnsLog::start(move |pid, answer| e.learn(&answer, Some(pid))) {
+        Ok(dns) => world.listen(Some(dns)),
+        Err(e) => state.log(&format!("service: no DNS events from Windows: {e}")),
+    }
+    clear_dns_cache();
+    world::check_running(&signatures, &rules, Duration::from_secs(3));
+    let _asker = Asker::start(engine.clone());
+
+    let e = engine.clone();
+    let mut windows = Windows::new(state.clone(), Arc::new(move |c: &NewConn| decide(&e, c)), engine.clone(), tell);
     let started = start(&mut windows, SystemTime::now());
+    if let Some(text) = complaint {
+        state.log(&format!("service: {text}"));
+        let _ = state.set_note(&format!("{} {text}", state.note()));
+    }
+    look_after(engine, watch, signatures.clone(), state.clone());
     let _ = host.running();
     // Leaving without saying "stopped" makes Windows restart the service.
     if started == Started::Busy { std::process::exit(1); }
@@ -60,7 +91,23 @@ fn service_main(_: Vec<OsString>) {
     }
     let _ = host.stopping();
     stop(&mut windows, &started);
+    world.listen(None);
+    signatures.save();
     let _ = host.stopped(0);
+}
+
+/// Every second: notices new rules, ends temporary ones and tidies up.
+fn look_after(engine: Arc<Engine>, mut watch: Watch, signatures: Arc<Signatures>, state: Arc<StateDir>) {
+    thread::spawn(move || for second in 1u64.. {
+        thread::sleep(Duration::from_secs(1));
+        match watch.look() {
+            Some(Ok(rules)) => engine.send(&engine.set_rules(rules)),
+            Some(Err(e)) => state.log(&format!("service: the new rules cannot be used, the old ones stay: {e}")),
+            None => {}
+        }
+        engine.tick();
+        if second % 30 == 0 { signatures.save(); }
+    });
 }
 
 /// Unloading must finish before Windows turns off, or the next start looks like one after a blue screen.
@@ -71,7 +118,7 @@ fn allow_time_at_shutdown() {
 }
 
 #[cfg(not(feature = "livecheck"))]
-fn decide(_: &NewConn) -> Option<Verdict> { Some(Verdict::Accept) }
+fn decide(engine: &Engine, c: &NewConn) -> Option<Verdict> { engine.decide(c) }
 
 #[cfg(not(feature = "livecheck"))]
 fn next(messages: &mpsc::Receiver<Message>, _: &StateDir, _: &Windows) -> Message {
@@ -86,7 +133,7 @@ extern "system" {
 
 /// Port 47999 is held forever, port 47998 freezes the event loop, port 47997 the whole service.
 #[cfg(feature = "livecheck")]
-fn decide(c: &NewConn) -> Option<Verdict> {
+fn decide(engine: &Engine, c: &NewConn) -> Option<Verdict> {
     if c.flow.protocol == 6 && !c.inbound {
         match c.flow.remote.port() {
             47999 => return None,
@@ -95,7 +142,7 @@ fn decide(c: &NewConn) -> Option<Verdict> {
             _ => {}
         }
     }
-    Some(Verdict::Accept)
+    engine.decide(c)
 }
 
 /// Adds the answer times to the note once a second.

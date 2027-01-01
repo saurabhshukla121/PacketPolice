@@ -15,6 +15,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 use windows_sys::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
+use windows_sys::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW, SC_ENUM_PROCESS_INFO,
     SC_MANAGER_ENUMERATE_SERVICE, SERVICE_ACTIVE, SERVICE_WIN32,
@@ -141,24 +142,41 @@ unsafe fn text_at(p: *const u16) -> String {
     String::from_utf16_lossy(std::slice::from_raw_parts(p, size))
 }
 
-/// The process that holds our end of a connection, from Windows' lists of open ports.
-pub fn owner_of(flow: &Flow) -> Option<u32> {
-    let sockets = match flow.protocol { 6 => tcp_sockets(), 17 => udp_sockets(), _ => return None };
-    let plain = |a: SocketAddr| (a.ip().to_canonical(), a.port());
-    let (local, remote) = (plain(flow.local), plain(flow.remote));
-    sockets.into_iter().filter_map(|s| {
-        if s.pid == 0 || s.local.port() != local.1 { return None; }
-        let ip = plain(s.local).0;
-        let fit = match s.remote {
-            Some(far) if ip == local.0 && plain(far) == remote => 4,
-            Some(_) => return None,
-            None if ip == local.0 => 3,
-            None if ip.is_unspecified() && ip.is_ipv4() == local.0.is_ipv4() => 2,
-            None if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) => 1, // can serve IPv4 as well
-            None => return None,
-        };
-        Some((fit, s.pid))
-    }).max_by_key(|(fit, _)| *fit).map(|(_, pid)| pid)
+/// Windows' lists of open ports.
+#[derive(Default)]
+pub struct Sockets { tcp: Vec<Socket>, udp: Vec<Socket> }
+
+impl Sockets {
+    pub fn now() -> Self { Self { tcp: tcp_sockets(), udp: udp_sockets() } }
+
+    /// The process that holds our end of a connection.
+    pub fn owner_of(&self, flow: &Flow) -> Option<u32> {
+        let sockets = match flow.protocol { 6 => &self.tcp, 17 => &self.udp, _ => return None };
+        let plain = |a: SocketAddr| (a.ip().to_canonical(), a.port());
+        let (local, remote) = (plain(flow.local), plain(flow.remote));
+        sockets.iter().filter_map(|s| {
+            if s.pid == 0 || s.local.port() != local.1 { return None; }
+            let ip = plain(s.local).0;
+            let fit = match s.remote {
+                Some(far) if ip == local.0 && plain(far) == remote => 4,
+                Some(_) => return None,
+                None if ip == local.0 => 3,
+                None if ip.is_unspecified() && ip.is_ipv4() == local.0.is_ipv4() => 2,
+                None if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) => 1, // can serve IPv4 as well
+                None => return None,
+            };
+            Some((fit, s.pid))
+        }).max_by_key(|(fit, _)| *fit).map(|(_, pid)| pid)
+    }
+}
+
+/// The numbers of all running processes.
+pub fn all_processes() -> Vec<u32> {
+    let mut all = vec![0u32; 16 * 1024];
+    let mut size = 0;
+    let ok = unsafe { K32EnumProcesses(all.as_mut_ptr(), size_of_val(&all[..]) as u32, &mut size) } != 0;
+    all.truncate(if ok { size as usize / 4 } else { 0 });
+    all
 }
 
 /// `remote` is None for a socket that takes packets from anywhere.
@@ -226,6 +244,7 @@ mod tests {
         assert_eq!(p.package, None);
         assert!(p.parent.unwrap().started <= p.id.started, "cargo started us");
         assert_eq!(process(0), None);
+        assert!(all_processes().contains(&p.id.pid));
     }
 
     #[test]
@@ -244,6 +263,7 @@ mod tests {
         assert_eq!(service_name("My_Service", true), "My_Service");
     }
 
+    fn owner_of(flow: &Flow) -> Option<u32> { Sockets::now().owner_of(flow) }
     fn flow(protocol: u8, local: SocketAddr, remote: SocketAddr) -> Flow { Flow { protocol, local, remote } }
 
     #[test]

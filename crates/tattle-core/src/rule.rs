@@ -238,7 +238,7 @@ impl Server {
         match self {
             Server::Any => Fit::Yes,
             Server::ThisPc => yes(ip.is_loopback() || ip == f.flow.local.ip().to_canonical()),
-            Server::Local => yes(LOCAL.iter().any(|(net, bits)| within(ip, net.parse().unwrap(), *bits))),
+            Server::Local => yes(is_local(ip)),
             Server::Range(net, bits) => yes(within(ip, *net, *bits)),
             Server::Host(h) => named(&|n| n == plain(h)),
             Server::Domain(d) => named(&|n| {
@@ -320,6 +320,9 @@ const LOCAL: [(&str, u8); 9] = [("10.0.0.0", 8), ("172.16.0.0", 12), ("192.168.0
 
 /// The ranges that [`Server::Local`] means.
 pub fn local_ranges() -> Vec<(IpAddr, u8)> { LOCAL.iter().map(|(ip, bits)| (ip.parse().unwrap(), *bits)).collect() }
+
+/// Whether an address belongs to the local network.
+pub fn is_local(ip: IpAddr) -> bool { LOCAL.iter().any(|(net, bits)| within(ip, net.parse().unwrap(), *bits)) }
 
 fn within(ip: IpAddr, net: IpAddr, bits: u8) -> bool {
     let number = |ip| match ip { IpAddr::V4(a) => (a.to_bits() as u128) << 96, IpAddr::V6(a) => a.to_bits() };

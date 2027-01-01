@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The real driver and state folder behind [`Platform`].
+use crate::engine::Engine;
 use crate::lifecycle::Platform;
 use crate::pump::{housekeeping, pump, Busy, Decide, Speed};
 use crate::Message;
@@ -32,6 +33,7 @@ pub struct Windows {
     busy: Arc<Busy>,
     pub speed: Arc<Speed>,
     decide: Arc<Decide>,
+    engine: Arc<Engine>,
     tell: Sender<Message>,
     lock: Option<DriverLock>,
     running: Option<Running>,
@@ -44,15 +46,15 @@ struct Running {
 }
 
 impl Windows {
-    pub fn new(state: Arc<StateDir>, decide: Arc<Decide>, tell: Sender<Message>) -> Self {
+    pub fn new(state: Arc<StateDir>, decide: Arc<Decide>, engine: Arc<Engine>, tell: Sender<Message>) -> Self {
         let busy = Arc::new(Busy::default());
         let heart = Arc::new(Heart { state: state.clone(), now: Mutex::new((0, Phase::Off, awake())) });
-        let (h, b) = (heart.clone(), busy.clone());
+        let (h, b, e) = (heart.clone(), busy.clone(), engine.clone());
         thread::spawn(move || loop {
-            h.regular(b.waiting(awake()));
+            h.regular(b.waiting(awake()).max(e.longest_wait(awake())));
             thread::sleep(Duration::from_secs(1));
         });
-        Self { state, heart, busy, speed: Arc::default(), decide, tell, lock: None, running: None }
+        Self { state, heart, busy, speed: Arc::default(), decide, engine, tell, lock: None, running: None }
     }
 }
 
@@ -94,6 +96,7 @@ impl Platform for Windows {
     fn unload(&mut self) -> bool {
         if let Some(r) = self.running.take() {
             r.stop.store(true, SeqCst);
+            self.engine.disconnect();
             let _ = r.device.shutdown(); // ends the waiting read
             let start = Instant::now();
             for t in &r.threads { t.thread().unpark(); }
@@ -123,9 +126,11 @@ impl Platform for Windows {
         let Some(r) = &mut self.running else { return };
         let (link, decide, busy, speed, tell) =
             (r.device.clone(), self.decide.clone(), self.busy.clone(), self.speed.clone(), self.tell.clone());
+        self.engine.connect(r.device.clone());
+        let engine = self.engine.clone();
         r.threads.push(thread::spawn(move || {
             clock::go_first();
-            let run = std::panic::AssertUnwindSafe(|| pump(&*link, &*decide, &busy, &speed));
+            let run = std::panic::AssertUnwindSafe(|| pump(&*link, &*decide, &|e| engine.on_event(e), &busy, &speed));
             let end = std::panic::catch_unwind(run).unwrap_or_else(|_| Err("the event loop crashed".into()));
             drop(link);
             let _ = tell.send(Message::PumpEnded(end));

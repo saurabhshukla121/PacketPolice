@@ -24,6 +24,13 @@ pub fn awake() -> Duration {
     Duration::from_nanos(ticks * 100)
 }
 
+/// Differs for every start of Windows.
+pub fn boot_id() -> u64 {
+    // A page that Windows maps into every program at this place, with a documented layout (KUSER_SHARED_DATA).
+    const BOOT_ID: *const u32 = 0x7FFE_02C4 as *const u32;
+    unsafe { BOOT_ID.read_volatile() as u64 }
+}
+
 /// Windows runs the calling thread before most others. Every new connection waits for the driver loop.
 pub fn go_first() { unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) }; }
 
@@ -134,6 +141,14 @@ mod tests {
         id.terminate().unwrap();
         child.wait().unwrap();
         assert!(!id.alive());
+    }
+
+    #[test]
+    fn boot_id_is_the_one_windows_counts() {
+        let out = std::process::Command::new("reg").args(["query",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters", "/v", "BootId"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(text.trim().ends_with(&format!("0x{:x}", boot_id())), "{text} {:#x}", boot_id());
     }
 
     #[test]
