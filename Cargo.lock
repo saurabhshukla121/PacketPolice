@@ -316,6 +316,7 @@ dependencies = [
 name = "tattle-livecheck"
 version = "0.1.0"
 dependencies = [
+ "tattle-core",
  "tattle-win",
  "windows-service",
 ]

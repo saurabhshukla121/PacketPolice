@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Writes history to disk, on a thread of its own. Nobody waits for it.
-use crate::engine::{Note, Open, Running};
+use crate::engine::{Note, Open};
 use rusqlite::{params, Connection, ErrorCode};
 use std::collections::HashMap;
 use std::path::Path;
@@ -362,6 +362,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::net::SocketAddr;
+    use crate::engine::Running;
     use std::sync::Mutex;
     use tattle_core::message::Traffic;
     use tattle_core::rule::App;

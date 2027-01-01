@@ -89,11 +89,11 @@ fn dns(gap: Duration, warm: bool) -> io::Result<u32> {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.connect(DNS_SERVER)?;
         if warm {
-            socket.send(&question(0xFF00 | run))?;
+            socket.send(&question(0xFF00 | run, "example.com"))?;
             answers(&socket, 1)?;
         }
         for id in 0..6 {
-            socket.send(&question(run << 4 | id))?;
+            socket.send(&question(run << 4 | id, "example.com"))?;
             std::thread::sleep(gap);
         }
         counts.push(answers(&socket, 6)?);
@@ -117,14 +117,18 @@ fn answers(socket: &UdpSocket, want: u32) -> io::Result<u32> {
     Ok(got)
 }
 
-fn question(id: u16) -> Vec<u8> {
+pub fn question(id: u16, name: &str) -> Vec<u8> {
     let mut q = id.to_be_bytes().to_vec();
     q.extend([1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // one question, recursion wanted
-    q.extend(b"\x07example\x03com\x00\x00\x01\x00\x01");
+    for part in name.split('.') {
+        q.push(part.len() as u8);
+        q.extend(part.bytes());
+    }
+    q.extend([0, 0, 1, 0, 1]); // an IPv4 address
     q
 }
 
-fn median<T: PartialOrd + Copy>(mut all: Vec<T>) -> T {
+pub fn median<T: PartialOrd + Copy>(mut all: Vec<T>) -> T {
     all.sort_by(|a, b| a.partial_cmp(b).unwrap());
     all[all.len() / 2]
 }
@@ -171,7 +175,7 @@ mod tests {
 
     #[test]
     fn question_is_a_valid_dns_query() {
-        let q = question(0x1234);
+        let q = question(0x1234, "example.com");
         assert_eq!(q[..12], [0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(&q[12..], b"\x07example\x03com\x00\x00\x01\x00\x01");
     }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Developer-only live checks. `speed` and `recovery` need an install made with
+//! Developer-only live checks. All but `baseline` need an install made with
 //! `install-dev.ps1 -LiveCheck`, a service built with the feature `livecheck`, and administrator rights.
 mod recovery;
+mod rules;
 mod speed;
 
 use speed::{answer_ms, judge_speed, measure, Run};
@@ -21,7 +22,14 @@ fn main() {
         ["connect", to] => Ok(TcpStream::connect(to).is_ok()),
         ["speed"] => check_speed(),
         ["recovery"] => recovery::check(),
-        _ => Err("Use: tattle-livecheck baseline | speed | recovery".into()),
+        ["rules"] => rules::check_rules(),
+        ["blocks"] => rules::check_blocks(),
+        ["own-dns", name] => Ok(rules::own_dns(name)),
+        ["stay", host] => Ok(rules::stay(host)),
+        ["loop", to, seconds] => Ok(rules::again_and_again(to, seconds.parse().unwrap_or(10))),
+        ["listen", ref ports @ ..] => Ok(rules::listen(ports)),
+        ["burst"] => Ok(rules::many()),
+        _ => Err("Use: tattle-livecheck baseline | speed | recovery | rules | blocks".into()),
     };
     match result {
         Ok(true) => {}

@@ -152,11 +152,11 @@ fn internet_back(failed_at: Instant) -> Res<()> {
     }
 }
 
-fn filtering_again(s: &StateDir, old: ProcId) -> Res<()> {
+pub fn filtering_again(s: &StateDir, old: ProcId) -> Res<()> {
     until("filtering to resume", || s.filtering() && s.read_beat().is_some_and(|b| b.service != old))
 }
 
-fn until(what: &str, done: impl Fn() -> bool) -> Res<()> {
+pub fn until(what: &str, done: impl Fn() -> bool) -> Res<()> {
     let begun = Instant::now();
     while begun.elapsed() < LIMIT {
         if done() { return Ok(()); }
@@ -165,7 +165,7 @@ fn until(what: &str, done: impl Fn() -> bool) -> Res<()> {
     Err(format!("waited 10 s for {what}"))
 }
 
-fn service(s: &StateDir) -> Res<ProcId> {
+pub fn service(s: &StateDir) -> Res<ProcId> {
     s.read_beat().filter(|b| b.phase == Phase::Running && b.service.alive()).map(|b| b.service)
         .ok_or_else(|| format!("the service is not filtering: {}", s.note()))
 }
@@ -180,4 +180,4 @@ fn process(name: &str) -> Res<ProcId> {
     status.process_id.and_then(ProcId::of).ok_or_else(|| format!("{name} is not running"))
 }
 
-fn end(p: ProcId) -> Res<()> { p.terminate().map_err(|e| format!("ending process {}: {e}", p.pid)) }
+pub fn end(p: ProcId) -> Res<()> { p.terminate().map_err(|e| format!("ending process {}: {e}", p.pid)) }

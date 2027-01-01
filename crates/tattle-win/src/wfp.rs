@@ -228,6 +228,9 @@ pub fn remove() -> io::Result<()> {
     change.commit()
 }
 
+/// How many filters of ours Windows has.
+pub fn count() -> io::Result<usize> { Change::begin()?.ours().map(|all| all.len()) }
+
 /// Applies the blocks the service saved last, if that is quick. Returns what to log.
 pub fn apply_saved(data: &DataDir) -> String {
     let data = data.clone();
@@ -294,6 +297,6 @@ mod tests {
     /// Applying nothing changes nothing, and without administrator rights it is refused.
     #[test]
     fn refused_change_is_an_error_not_a_crash() {
-        for r in [apply(&[]), remove()] { if let Err(e) = r { assert_eq!(e.raw_os_error(), Some(5), "{e}"); } }
+        for r in [apply(&[]), remove(), count().map(|n| assert_eq!(n, 0))] { if let Err(e) = r { assert_eq!(e.raw_os_error(), Some(5), "{e}"); } }
     }
 }
