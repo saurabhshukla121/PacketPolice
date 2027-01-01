@@ -11,6 +11,8 @@ pub trait Look {
     /// The real path and the publisher of an existing file.
     fn program(&self, path: &str) -> Result<App, String>;
     fn has_service(&self, name: &str) -> bool;
+    /// Whether this user has the app with this family name.
+    fn has_package(&self, family: &str) -> bool;
 }
 
 /// Changes nothing if it returns an error. Otherwise it says what was done.
@@ -66,6 +68,10 @@ fn rule(id: u64, a: &Add, look: &dyn Look, now: SystemTime, boot: u64) -> Result
             return Err(format!("Windows has no service called \"{s}\". Use its short name, such as Dnscache."));
         }
         (Who::Service(s), _) => Program::Service(s.clone()),
+        (Who::Package(p), _) if !look.has_package(p) && !a.yes => {
+            return Err(format!("You have no app with the family name \"{p}\". PowerShell shows it as PackageFamilyName: \
+                Get-AppxPackage *name*. If another user has the app, add --yes."));
+        }
         (Who::Package(p), _) => Program::Package(p.clone()),
     };
     if program == Program::Any && a.server == Server::Any && !a.yes {
@@ -175,12 +181,21 @@ mod tests {
             }
         }
         fn has_service(&self, name: &str) -> bool { name == "Dhcp" }
+        fn has_package(&self, family: &str) -> bool { family == "Example.App_abc" }
     }
 
     fn run(set: &mut Ruleset, line: &str) -> Result<String, String> {
         let words = line.split(' ').map(String::from).collect::<Vec<_>>();
         change(set, &parse(&words).unwrap(), &Pc, NOW, BOOT)
     }
+    #[test]
+    fn package_must_be_installed_or_meant() {
+        let mut set = Ruleset::default();
+        let error = run(&mut set, "add deny --package Example").unwrap_err();
+        assert!(error.contains("PackageFamilyName") && set.rules.is_empty(), "{error}");
+        run(&mut set, "add deny --package Other.App_xyz --yes").unwrap();
+    }
+
     fn said(line: &str) -> String { run(&mut Ruleset::default(), line).unwrap() }
 
     #[test]

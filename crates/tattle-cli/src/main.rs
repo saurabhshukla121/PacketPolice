@@ -13,6 +13,7 @@ use tattle_core::history::FILE;
 use tattle_core::rule::App;
 use tattle_win::clock::boot_id;
 use tattle_win::data::DataDir;
+use tattle_win::program::has_package;
 use tattle_win::signature::publisher;
 use windows_service::service::ServiceAccess;
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
@@ -80,6 +81,8 @@ impl rules::Look for Windows {
         ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
             .and_then(|m| m.open_service(name, ServiceAccess::QUERY_STATUS)).is_ok()
     }
+
+    fn has_package(&self, family: &str) -> bool { has_package(family) }
 }
 
 /// The path as Windows reports it for the running program: full, and without links.

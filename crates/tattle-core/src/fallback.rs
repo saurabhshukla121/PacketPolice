@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The part of the rules that Windows can keep up by itself when Tattle fails.
-use crate::rule::{local_ranges, Action, App, Direction, Lasts, Origin, Program, Protocol, Rule, Server};
+use crate::rule::{first_address, local_ranges, Action, App, Direction, Lasts, Origin, Program, Protocol, Rule, Server};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
@@ -50,7 +50,7 @@ fn filters(r: &Rule, seen: &dyn Fn(&App) -> Vec<String>) -> Option<Vec<Filter>> 
         Server::Any => vec![],
         Server::ThisPc => vec![([127, 0, 0, 0].into(), 8), (std::net::Ipv6Addr::LOCALHOST.into(), 128)],
         Server::Local => local_ranges(),
-        Server::Range(ip, bits) => vec![(*ip, *bits)],
+        Server::Range(ip, bits) => vec![(first_address(*ip, *bits), *bits)],
         Server::Domain(_) | Server::Host(_) => return None,
     };
     let programs = match &r.program {
@@ -77,6 +77,14 @@ pub fn parse(json: &str) -> Result<Vec<Filter>, String> { serde_json::from_str(j
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn networks_begin_at_their_first_address() {
+        for (typed, bits, first) in [("10.0.0.5", 8, "10.0.0.0"), ("10.0.0.5", 32, "10.0.0.5"), ("10.0.0.5", 0, "0.0.0.0"), ("2001:db8::5", 32, "2001:db8::")] {
+            let rule = Rule { server: Server::Range(typed.parse().unwrap(), bits), ..Rule::new(1, Action::Deny) };
+            assert_eq!(run(vec![rule], &[]).filters[0].remote, [(first.parse().unwrap(), bits)]);
+        }
+    }
     use crate::rule::{sort, Publisher};
     use crate::ruleset::Ruleset;
     use std::time::SystemTime;

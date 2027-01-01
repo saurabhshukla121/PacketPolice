@@ -1,8 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Shared by the live checks. Loads the real driver, so get the user's OK first.
+
+# Keeps the rules, so that live-restore.ps1 can bring them back.
+function Save-Rules($data) {
+    $saved = "$data\before-live-check"
+    Remove-Item $saved -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory $saved -ErrorAction Stop | Out-Null
+    foreach ($name in 'rules.json', 'rules.previous.json', 'fallback.json') {
+        if (Test-Path "$data\$name") { Copy-Item "$data\$name" $saved -ErrorAction Stop }
+    }
+    New-Item "$saved\complete" -ErrorAction Stop | Out-Null
+}
+
 function Invoke-LiveCheck([ValidateSet('speed', 'recovery', 'rules', 'blocks')][string]$Check) {
     $dir   = 'C:\Program Files\Tattle'
-    $guard = "$dir\tattle-guard.exe"
     $tool  = "$dir\tattle-livecheck.exe"
     $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
     if (-not $admin) { throw 'Run this as administrator.' }
@@ -16,9 +27,13 @@ function Invoke-LiveCheck([ValidateSet('speed', 'recovery', 'rules', 'blocks')][
     function Get-Dumps { @(Get-ChildItem "$env:windir\Minidump" -Filter *.dmp -ErrorAction SilentlyContinue).Count }
     function Get-Warp { "service $((Get-Service CloudflareWARP -ErrorAction SilentlyContinue).Status), adapter $((Get-NetAdapter -Name CloudflareWARP -ErrorAction SilentlyContinue).Status)" }
 
-    # Switches the driver off even if this window is closed or hangs.
     $rule = 'Tattle live check'
-    $rescue = "Start-Sleep 180; & '$guard' off; Remove-NetFirewallRule -DisplayName '$rule' -ErrorAction SilentlyContinue"
+    $restore = Join-Path $PSScriptRoot 'live-restore.ps1'
+    if (Test-Path "$dir\data\before-live-check") { & $restore }   # the last check could not finish
+    Save-Rules "$dir\data"
+
+    # Switches the driver off even if this window is closed or hangs.
+    $rescue = "Start-Sleep 180; & '$restore'"
     $watchdog = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-Command', "`"$rescue`""
     $ErrorActionPreference = 'Continue'   # an error line must not end the script while the driver is loaded
     $code = 1
@@ -35,8 +50,7 @@ function Invoke-LiveCheck([ValidateSet('speed', 'recovery', 'rules', 'blocks')][
         Add-Line "INFO     WARP after: $(Get-Warp)"
         Add-Line "INFO     took $([int]((Get-Date) - $start).TotalSeconds) s, new crash dumps: $((Get-Dumps) - $dumps)"
     } finally {
-        & $guard off | ForEach-Object { Add-Line "OFF      $_" }
-        Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
+        & $restore | ForEach-Object { Add-Line "OFF      $_" }
         Add-Line "INFO     firewall rule left: $([bool](Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue))"
         $loaded = [bool](& sc.exe query TattleDriver | Select-String 'STATE\s+:\s+[2-7]\s')
         Add-Line "INFO     driver still loaded: $loaded"

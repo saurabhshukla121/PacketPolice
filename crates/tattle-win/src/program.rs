@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Which program a connection belongs to.
 use crate::clock::{Opened, ProcId};
+use crate::wide;
 use std::ffi::c_void;
 use std::mem::{size_of, size_of_val};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -14,7 +15,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
     MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-use windows_sys::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
+use windows_sys::Win32::Storage::Packaging::Appx::{GetPackageFamilyName, GetPackagesByPackageFamily};
 use windows_sys::Win32::System::ProcessStatus::K32EnumProcesses;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, EnumServicesStatusExW, OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW, SC_ENUM_PROCESS_INFO,
@@ -231,9 +232,23 @@ fn rows<T: Copy>(read: impl Fn(*mut c_void, *mut u32) -> u32) -> Vec<T> {
 fn v4(ip: u32, port: u32) -> SocketAddr { (Ipv4Addr::from(ip.to_ne_bytes()), u16::from_be(port as u16)).into() }
 fn v6(ip: [u8; 16], port: u32) -> SocketAddr { (Ipv6Addr::from(ip), u16::from_be(port as u16)).into() }
 
+/// Whether the current user has the app with this family name.
+pub fn has_package(family: &str) -> bool {
+    let (mut count, mut size) = (0, 0);
+    // It asks for more room if there is anything to return.
+    unsafe { GetPackagesByPackageFamily(wide(family).as_ptr(), &mut count, null_mut(), &mut size, null_mut()) };
+    count > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_apps_are_found_by_their_family_name() {
+        assert!(has_package("windows.immersivecontrolpanel_cw5n1h2txyewy"), "every Windows has the Settings app");
+        for wrong in ["windows.immersivecontrolpanel", "Missing.App_cw5n1h2txyewy", ""] { assert!(!has_package(wrong), "{wrong}"); }
+    }
     use std::net::{TcpListener, TcpStream, UdpSocket};
 
     #[test]

@@ -324,6 +324,15 @@ pub fn local_ranges() -> Vec<(IpAddr, u8)> { LOCAL.iter().map(|(ip, bits)| (ip.p
 /// Whether an address belongs to the local network.
 pub fn is_local(ip: IpAddr) -> bool { LOCAL.iter().any(|(net, bits)| within(ip, net.parse().unwrap(), *bits)) }
 
+/// The first address of a network, whichever of its addresses was typed.
+pub fn first_address(ip: IpAddr, bits: u8) -> IpAddr {
+    let mask = |width: u8| if bits == 0 { 0 } else { u128::MAX << width.saturating_sub(bits) };
+    match ip {
+        IpAddr::V4(a) => IpAddr::V4((a.to_bits() & mask(32) as u32).into()),
+        IpAddr::V6(a) => IpAddr::V6((a.to_bits() & mask(128)).into()),
+    }
+}
+
 fn within(ip: IpAddr, net: IpAddr, bits: u8) -> bool {
     let number = |ip| match ip { IpAddr::V4(a) => (a.to_bits() as u128) << 96, IpAddr::V6(a) => a.to_bits() };
     let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits.min(128) as u32) };

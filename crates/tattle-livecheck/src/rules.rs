@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tattle_core::dns::answer_in_packet;
+use tattle_core::ruleset::Mode;
 use tattle_win::data::DataDir;
 use tattle_win::dnslog::DnsLog;
 use tattle_win::state::StateDir;
@@ -23,6 +24,8 @@ const ONE: &str = "app-one.exe";
 const TWO: &str = "app-two.exe";
 const SITE: &str = "example.com";
 const OTHER: &str = "www.wikipedia.org";
+/// Has the addresses of [`SITE`].
+const SISTER: &str = "www.example.com";
 /// The script opens this port for app-one in Windows Firewall. Having a rule for it also keeps
 /// Windows from asking the user about the program.
 const FREE: u16 = 47990;
@@ -46,6 +49,8 @@ pub fn check_rules() -> Res<bool> {
     dns_delays()?;
     run(&[
         ("names in history", names),
+        ("one address, each program its own name", own_names),
+        ("one address, one program with two names", two_names),
         ("deny by program", deny_program),
         ("deny by domain", deny_domain),
         ("allow by domain over a denied program", allow_domain),
@@ -65,7 +70,8 @@ pub fn check_blocks() -> Res<bool> {
 
 fn run(cases: &[Case]) -> Res<bool> {
     let state = StateDir::installed().map_err(|e| format!("Tattle is not installed: {e}"))?;
-    if !DataDir::installed().load_rules().0.rules.is_empty() { return Err("There are rules already. This check would remove them.".into()); }
+    let set = DataDir::installed().load_rules().0;
+    if !set.rules.is_empty() || set.mode != Mode::SilentAllow { return Err("There are rules already, or the mode is not allow. This check would change that.".into()); }
     fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     for name in [ONE, TWO] { fs::copy(&me, folder().join(name)).map_err(|e| format!("{name}: {e}"))?; }
@@ -140,12 +146,14 @@ fn expect(got: &[bool], want: &[bool], what: &[&str]) -> Judged {
 fn https(name: &str) -> String { format!("{name}:443") }
 
 fn names(_: &StateDir) -> Res<Judged> {
+    let seen = || tattle(&["history", "--since", "1h", "--program", ONE]);
+    let before = seen()?; // an earlier run may have left some
     let got = each(&[(ONE, &["connect", &https(SITE)]), (ONE, &["own-dns", OTHER])])?;
     if got != [true, true] { return Ok(expect(&got, &[true, true], &["through Windows", "own DNS query"])); }
     let begun = Instant::now();
     loop {
-        let text = tattle(&["history", "--since", "5m", "--program", ONE])?;
-        let missing: Vec<_> = [(SITE, "through Windows"), (OTHER, "own DNS query")].into_iter().filter(|(name, _)| !in_history(&text, ONE, name)).collect();
+        let text = seen()?;
+        let missing: Vec<_> = [(SITE, "through Windows"), (OTHER, "own DNS query")].into_iter().filter(|(name, _)| in_history(&text, ONE, name) <= in_history(&before, ONE, name)).collect();
         if missing.is_empty() {
             println!("INFO       in history after {:.1} s", begun.elapsed().as_secs_f64());
             return Ok(Judged::Pass);
@@ -153,6 +161,27 @@ fn names(_: &StateDir) -> Res<Judged> {
         if begun.elapsed() > Duration::from_secs(20) { return Ok(Judged::Fail(format!("history lacks {missing:?}, it says:\n{text}"))); }
         sleep(Duration::from_millis(500));
     }
+}
+
+/// An address that both names have. Asked directly, so that Windows does not know the answers already.
+fn shared_address() -> Option<IpAddr> { shared(&addresses_by_own_query(SITE), &addresses_by_own_query(SISTER)) }
+
+/// The last to ask Windows was app-two. Only Windows' DNS events can tell that app-one meant another name.
+fn own_names(_: &StateDir) -> Res<Judged> {
+    let Some(ip) = shared_address() else { return Ok(Judged::NotTested("the two names have no common address today".into())) };
+    add("deny", "", &["--server", &format!("host:{SISTER}")])?;
+    sleep(SETTLE);
+    let to = ip.to_string();
+    let got = each(&[(ONE, &["named", &to, SITE, "2500"]), (TWO, &["named", &to, "1500", SISTER])])?;
+    Ok(expect(&got, &[true, false], &[ONE, TWO]))
+}
+
+fn two_names(_: &StateDir) -> Res<Judged> {
+    let Some(ip) = shared_address() else { return Ok(Judged::NotTested("the two names have no common address today".into())) };
+    add("deny", "", &["--server", &format!("host:{SISTER}")])?;
+    sleep(SETTLE);
+    let got = each(&[(ONE, &["named", &ip.to_string(), SITE, "1500", SISTER])])?;
+    Ok(expect(&got, &[false], &["the name asked for last"]))
 }
 
 fn deny_program(_: &StateDir) -> Res<Judged> {
@@ -228,7 +257,7 @@ fn killed(s: &StateDir) -> Res<Judged> {
     println!("INFO       filtering again after {:.1} s", (back - at) as f64 / 1000.0);
     sleep(Duration::from_secs(2));
     let (one, two) = (read_samples(&output(one)?), read_samples(&output(two)?));
-    if let Err(e) = judge_outage(&one, &two, at, back) { return Ok(Judged::Fail(e)); }
+    judge_outage(&one, &two, at, back)?;
     no_filters()
 }
 
@@ -321,9 +350,24 @@ fn dns_delays() -> Res<()> {
 
 // What the copies do:
 
-pub fn own_dns(name: &str) -> bool { address_by_own_query(name).is_some_and(|ip| TcpStream::connect((ip, 443)).is_ok()) }
+pub fn own_dns(name: &str) -> bool {
+    addresses_by_own_query(name).into_iter().find(IpAddr::is_ipv4).is_some_and(|ip| TcpStream::connect((ip, 443)).is_ok())
+}
 
-fn address_by_own_query(name: &str) -> Option<IpAddr> {
+/// Looks up names through Windows and waits for milliseconds, in the given order, and then connects to this address.
+pub fn named(to: &str, steps: &[&str]) -> bool {
+    for step in steps {
+        match step.parse() {
+            Ok(ms) => sleep(Duration::from_millis(ms)),
+            Err(_) => if https(step).to_socket_addrs().is_err() { return false; },
+        }
+    }
+    to.parse::<IpAddr>().is_ok_and(|ip| TcpStream::connect((ip, 443)).is_ok())
+}
+
+fn addresses_by_own_query(name: &str) -> Vec<IpAddr> { own_query(name).unwrap_or_default() }
+
+fn own_query(name: &str) -> Option<Vec<IpAddr>> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("1.1.1.1:53").ok()?;
     socket.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
@@ -334,7 +378,7 @@ fn address_by_own_query(name: &str) -> Option<IpAddr> {
     let mut packet = vec![0; 28];
     (packet[0], packet[9], packet[21]) = (0x45, 17, 53);
     packet.extend(&buf[..n]);
-    answer_in_packet(&packet)?.addresses.into_iter().find(IpAddr::is_ipv4)
+    Some(answer_in_packet(&packet)?.addresses)
 }
 
 /// Keeps one connection busy and prints the time of every answer, until there are no more.
@@ -409,9 +453,9 @@ fn after(at: u64, from: u64) -> String { format!("{:.1} s after", (at - from) as
 /// From one second after the kill, app-one must stay blocked, and app-two must get through before filtering is back.
 fn judge_outage(one: &[Sample], two: &[Sample], killed: u64, back: u64) -> Result<(), String> {
     let (from, outage) = (killed + 1000, |s: &&Sample| (killed + 1000..=back).contains(&s.at));
+    if back < from { return Err("the outage was too short to test anything".into()); }
     if let Some(s) = one.iter().find(|s| s.at >= from && s.connected) { return Err(format!("app-one connected {} the kill", after(s.at, killed))); }
-    if back < from { return Ok(()); }
-    if !one.iter().any(|s| s.at >= from) { return Err("app-one has not tried during the outage".into()); }
+    if !one.iter().any(|s| outage(&s)) { return Err("app-one has not tried during the outage".into()); }
     if !two.iter().filter(outage).any(|s| s.connected) { return Err("app-two did not connect during the outage".into()); }
     Ok(())
 }
@@ -440,7 +484,13 @@ fn judge_incoming(i: &Incoming) -> Judged {
     Judged::Pass
 }
 
-fn in_history(text: &str, program: &str, name: &str) -> bool { text.lines().any(|l| l.contains(&format!("{program} to {name}:"))) }
+/// How many connections of this program to this server the history shows.
+fn in_history(text: &str, program: &str, name: &str) -> u64 {
+    text.lines().filter(|l| l.contains(&format!("{program} to {name}:")))
+        .filter_map(|l| l.split(", ").find_map(|part| part.strip_suffix(" times").or(part.strip_suffix(" time"))?.parse::<u64>().ok())).sum()
+}
+
+fn shared(one: &[IpAddr], two: &[IpAddr]) -> Option<IpAddr> { one.iter().find(|ip| ip.is_ipv4() && two.contains(ip)).copied() }
 
 /// The number of the new rule.
 fn added(text: &str) -> Option<u64> { text.trim().strip_prefix("Added ")?.split_once(':')?.0.parse().ok() }
@@ -472,7 +522,8 @@ mod tests {
         assert_eq!(judge(&[(500, false), (1900, true), (2100, false), (4900, false)], &two), Ok(()));
         assert!(judge(&[(2100, false), (4000, true)], &two).unwrap_err().contains("3.0 s after"));
         assert!(judge(&[(5100, true), (3000, false)], &two).is_err(), "filtering again must block as well");
-        assert!(judge(&[(500, false), (1500, false)], &two).unwrap_err().contains("not tried"));
+        assert!(judge(&[(500, false), (1500, false), (5500, false)], &two).unwrap_err().contains("not tried"));
+        assert!(judge_outage(&samples(&[(2100, false)]), &two, 1000, 1900).unwrap_err().contains("too short"));
         let never = samples(&[(500, true), (2500, false), (5500, true)]);
         assert!(judge(&[(2100, false)], &never).unwrap_err().contains("app-two"));
     }
@@ -502,11 +553,19 @@ mod tests {
     fn history_and_rule_numbers_are_read() {
         let text = "2027-01-02 10:00:00  allowed  app-one.exe to example.com:443 TCP, 1 time, 2 KB sent, 5 KB received, no rule\n\
                     2027-01-02 10:00:00  allowed  app-two.exe to www.wikipedia.org:443 TCP, 1 time, 0 bytes sent, 0 bytes received, no rule";
-        assert!(in_history(text, "app-one.exe", "example.com"));
-        assert!(!in_history(text, "app-two.exe", "example.com"));
-        assert!(!in_history(text, "app-one.exe", "www.wikipedia.org"));
+        let more = text.replace("1 time,", "12 times,") + "\n" + text;
+        assert_eq!((in_history(text, "app-one.exe", "example.com"), in_history(&more, "app-one.exe", "example.com")), (1, 13));
+        assert_eq!(in_history(text, "app-two.exe", "example.com"), 0);
+        assert_eq!(in_history(text, "app-one.exe", "www.wikipedia.org"), 0);
         assert_eq!(added("Added 12: deny app-one.exe (unsigned) to every server, forever.\r\n"), Some(12));
         assert_eq!(added("Nothing"), None);
+    }
+
+    #[test]
+    fn a_shared_address_is_one_that_both_names_have() {
+        let all = |t: &[&str]| t.iter().map(|ip| ip.parse().unwrap()).collect::<Vec<IpAddr>>();
+        assert_eq!(shared(&all(&["1.1.1.1", "1.1.1.2"]), &all(&["1.1.1.3", "1.1.1.2"])), Some("1.1.1.2".parse().unwrap()));
+        assert_eq!(shared(&all(&["1.1.1.1", "2001:db8::1"]), &all(&["2001:db8::1"])), None, "the test connects by IPv4");
     }
 
     #[test]

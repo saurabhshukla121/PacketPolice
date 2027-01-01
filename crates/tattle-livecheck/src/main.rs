@@ -25,6 +25,7 @@ fn main() {
         ["rules"] => rules::check_rules(),
         ["blocks"] => rules::check_blocks(),
         ["own-dns", name] => Ok(rules::own_dns(name)),
+        ["named", to, ref steps @ ..] => Ok(rules::named(to, steps)),
         ["stay", host] => Ok(rules::stay(host)),
         ["loop", to, seconds] => Ok(rules::again_and_again(to, seconds.parse().unwrap_or(10))),
         ["listen", ref ports @ ..] => Ok(rules::listen(ports)),
