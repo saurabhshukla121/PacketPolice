@@ -2,7 +2,7 @@
 //! What the two services share: heartbeat, driver lock, loaded marker, failures and a status note.
 //! The installer closes the folder to everyone but Windows and administrators. Even reading must be
 //! refused: an open file is enough to block the lock or keep a marker from being deleted.
-use crate::clock::ProcId;
+use crate::clock::{awake, ProcId};
 use crate::{wide, INSTALL_DIR};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -11,7 +11,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tattle_core::load::LoadState;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SHARING_VIOLATION};
 use windows_sys::Win32::System::Memory::{
@@ -71,14 +71,14 @@ impl StateDir {
         crate::driver::loaded() && self.read_beat().is_some_and(|b| b.phase == Phase::Running && b.service.alive())
     }
 
-    /// None if someone else still has it after `wait`.
+    /// None if someone else still has it after `wait`. Sleep does not use up the wait.
     pub fn lock(&self, wait: Duration) -> io::Result<Option<DriverLock>> {
-        let start = Instant::now();
+        let start = awake();
         loop {
             match OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(self.file("driver.lock")) {
                 Ok(f) => return Ok(Some(DriverLock(f))),
                 Err(e) if e.raw_os_error() != Some(ERROR_SHARING_VIOLATION as i32) => return Err(e),
-                Err(_) if start.elapsed() >= wait => return Ok(None),
+                Err(_) if awake() - start >= wait => return Ok(None),
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         }

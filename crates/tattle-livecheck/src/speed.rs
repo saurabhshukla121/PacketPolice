@@ -165,6 +165,7 @@ mod tests {
     #[test]
     fn answer_time_is_read_from_the_note() {
         assert_eq!(answer_ms("Driver on. Answer time us: 50%=120 95%=1900"), Some(1.9));
+        assert_eq!(answer_ms("Driver on. Answer time us: 50%=120 95%=1900 queued=300 decide=100 send=1500"), Some(1.9));
         assert_eq!(answer_ms("Driver on."), None);
     }
 

@@ -29,26 +29,51 @@ impl Busy {
     }
 }
 
+/// Where the time of one answer went.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Times {
+    /// From reading the event until its turn came.
+    pub queued: Duration,
+    pub decide: Duration,
+    /// The driver lets the connection go within this call.
+    pub send: Duration,
+}
+
+impl Times {
+    fn total(&self) -> Duration { self.queued + self.decide + self.send }
+}
+
 /// The latest answer times, from reading an event to having sent its verdict.
 #[derive(Default)]
-pub struct Speed(Mutex<VecDeque<Duration>>);
+pub struct Speed(Mutex<VecDeque<Times>>);
 
 impl Speed {
     const KEEP: usize = 4096;
 
-    pub fn add(&self, d: Duration) {
+    pub fn add(&self, t: Times) {
         let mut all = self.0.lock().unwrap();
         if all.len() == Self::KEEP { all.pop_front(); }
-        all.push_back(d);
+        all.push_back(t);
     }
 
+    /// The answer that is slower than this share of all answers.
     #[cfg_attr(not(any(test, feature = "livecheck")), allow(dead_code))]
-    pub fn percentile(&self, p: f64) -> Option<Duration> {
+    pub fn percentile(&self, p: f64) -> Option<Times> {
         let mut all: Vec<_> = self.0.lock().unwrap().iter().copied().collect();
-        all.sort();
+        all.sort_by_key(Times::total);
         let rank = (all.len() as f64 * p).ceil() as usize;
         all.get(rank.max(1) - 1).copied()
     }
+
+    #[cfg_attr(not(any(test, feature = "livecheck")), allow(dead_code))]
+    pub fn total(&self, p: f64) -> Option<Duration> { Some(self.percentile(p)?.total()) }
+}
+
+#[cfg(any(test, feature = "livecheck"))]
+pub fn speed_note(speed: &Speed) -> Option<String> {
+    let (half, most, us) = (speed.total(0.5)?, speed.percentile(0.95)?, |d: Duration| d.as_micros());
+    Some(format!("Driver on. Answer time us: 50%={} 95%={} queued={} decide={} send={}",
+        us(half), us(most.total()), us(most.queued), us(most.decide), us(most.send)))
 }
 
 /// Runs until the driver is shut down (`Ok`) or cannot be understood or reached (`Err`).
@@ -62,7 +87,9 @@ pub fn pump(link: &dyn DriverLink, decide: &Decide, busy: &Busy, speed: &Speed) 
         let result = (|| {
             for event in parser.push(&buf[..n])? {
                 let Event::New(conn) = event else { continue };
+                let queued = read_at.elapsed();
                 let Some(verdict) = decide(&conn) else { continue };
+                let decided = read_at.elapsed();
                 match link.send(&Command::Verdict(conn.id, verdict)) {
                     Ok(()) => failed = 0,
                     Err(e) => {
@@ -70,7 +97,7 @@ pub fn pump(link: &dyn DriverLink, decide: &Decide, busy: &Busy, speed: &Speed) 
                         if failed == FAILED_SENDS { return Err(format!("sending verdicts: {e}")); }
                     }
                 }
-                speed.add(read_at.elapsed());
+                speed.add(Times { queued, decide: decided - queued, send: read_at.elapsed() - decided });
             }
             Ok(())
         })();
@@ -145,7 +172,7 @@ mod tests {
         let speed = Speed::default();
         pump(&link, &|_| Some(Verdict::Accept), &Busy::default(), &speed).unwrap();
         assert_eq!(link.answered(), (1..=10_000).collect::<Vec<_>>());
-        assert!(speed.percentile(0.95).unwrap() < Duration::from_secs(1));
+        assert!(speed.total(0.95).unwrap() < Duration::from_secs(1));
     }
 
     #[test]
@@ -203,6 +230,32 @@ mod tests {
     }
 
     #[test]
+    fn later_events_in_a_batch_count_as_queued() {
+        let speed = Speed::default();
+        let slow = |_: &NewConn| { std::thread::sleep(Duration::from_millis(5)); Some(Verdict::Accept) };
+        pump(&Fake::new(&connections(1..=3), 1000), &slow, &Busy::default(), &speed).unwrap();
+        let last = speed.percentile(1.0).unwrap();
+        assert!(last.queued >= Duration::from_millis(10) && last.decide >= Duration::from_millis(5), "{last:?}");
+    }
+
+    #[test]
+    fn total_is_the_sum_of_one_answer() {
+        let (speed, ms) = (Speed::default(), Duration::from_millis);
+        speed.add(Times { queued: ms(9), decide: ms(0), send: ms(1) }); // 10 in all
+        speed.add(Times { queued: ms(0), decide: ms(1), send: ms(7) }); // 8 in all
+        assert_eq!(speed.total(1.0), Some(ms(10)), "not 9 + 1 + 7");
+        assert_eq!(speed.total(0.5), Some(ms(8)));
+    }
+
+    #[test]
+    fn speed_note_names_all_parts() {
+        let (speed, us) = (Speed::default(), Duration::from_micros);
+        assert_eq!(speed_note(&speed), None);
+        speed.add(Times { queued: us(300), decide: us(100), send: us(1500) });
+        assert_eq!(speed_note(&speed).unwrap(), "Driver on. Answer time us: 50%=1900 95%=1900 queued=300 decide=100 send=1500");
+    }
+
+    #[test]
     fn answer_times_are_finer_than_a_millisecond() {
         let speed = Speed::default();
         let spin = |_: &NewConn| {
@@ -211,16 +264,16 @@ mod tests {
             Some(Verdict::Accept)
         };
         for _ in 0..20 { pump(&Fake::new(&connections(1..=1), 1000), &spin, &Busy::default(), &speed).unwrap(); }
-        assert!(speed.percentile(0.05).unwrap() >= Duration::from_micros(300), "{:?}", speed.percentile(0.05));
+        assert!(speed.total(0.05).unwrap() >= Duration::from_micros(300), "{:?}", speed.total(0.05));
     }
 
     #[test]
     fn percentiles_come_from_the_answers() {
         let speed = Speed::default();
-        assert_eq!(speed.percentile(0.5), None);
-        for ms in 1..=100 { speed.add(Duration::from_millis(ms)); }
-        assert_eq!(speed.percentile(0.5), Some(Duration::from_millis(50)));
-        assert_eq!(speed.percentile(0.95), Some(Duration::from_millis(95)));
+        assert_eq!(speed.total(0.5), None);
+        for ms in 1..=100 { speed.add(Times { send: Duration::from_millis(ms), ..Default::default() }); }
+        assert_eq!(speed.total(0.5), Some(Duration::from_millis(50)));
+        assert_eq!(speed.total(0.95), Some(Duration::from_millis(95)));
     }
 
     #[test]

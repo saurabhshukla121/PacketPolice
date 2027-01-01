@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 use tattle_core::load::LoadState;
-use tattle_win::clock::{awake, ProcId};
+use tattle_win::clock::{self, awake, ProcId};
 use tattle_win::device::{Device, DriverLink};
 use tattle_win::driver::{self, LoadError};
 use tattle_win::state::{Beat, DriverLock, Phase, StateDir};
@@ -124,6 +124,7 @@ impl Platform for Windows {
         let (link, decide, busy, speed, tell) =
             (r.device.clone(), self.decide.clone(), self.busy.clone(), self.speed.clone(), self.tell.clone());
         r.threads.push(thread::spawn(move || {
+            clock::go_first();
             let run = std::panic::AssertUnwindSafe(|| pump(&*link, &*decide, &busy, &speed));
             let end = std::panic::catch_unwind(run).unwrap_or_else(|_| Err("the event loop crashed".into()));
             drop(link);

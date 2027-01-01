@@ -10,8 +10,8 @@ use windows_sys::Win32::Security::{
     TOKEN_PRIVILEGES,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenProcessToken, TerminateProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
+    SetThreadPriority, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, THREAD_PRIORITY_HIGHEST,
 };
 use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
 
@@ -23,6 +23,9 @@ pub fn awake() -> Duration {
     unsafe { QueryUnbiasedInterruptTime(&mut ticks) };
     Duration::from_nanos(ticks * 100)
 }
+
+/// Windows runs the calling thread before most others. Every new connection waits for the driver loop.
+pub fn go_first() { unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) }; }
 
 /// Windows reuses process numbers, so the start time is part of the identity.
 #[derive(Debug, Clone, Copy, PartialEq)]

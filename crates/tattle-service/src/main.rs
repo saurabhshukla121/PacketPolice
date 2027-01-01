@@ -106,9 +106,7 @@ fn next(messages: &mpsc::Receiver<Message>, state: &StateDir, windows: &Windows)
             Ok(m) => return m,
             Err(mpsc::RecvTimeoutError::Disconnected) => return Message::Stop,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let (Some(half), Some(most)) = (windows.speed.percentile(0.5), windows.speed.percentile(0.95)) {
-                    let _ = state.set_note(&format!("Driver on. Answer time us: 50%={} 95%={}", half.as_micros(), most.as_micros()));
-                }
+                if let Some(note) = pump::speed_note(&windows.speed) { let _ = state.set_note(&note); }
             }
         }
     }

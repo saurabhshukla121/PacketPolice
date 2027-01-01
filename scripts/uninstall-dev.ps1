@@ -20,13 +20,17 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin -and -not $WhatIfPreference) { throw 'Run this as administrator.' }
 
 Invoke-Step 'Switch Tattle off and remove the driver' {
-    if (Test-Path $guard) { & $guard off }
+    if (Test-Path $guard) {
+        & $guard off
+        # A service that had to be ended by force may need a second round.
+        if ($LASTEXITCODE -or (Test-DriverLoaded)) { Start-Sleep 2; & $guard off }
+    }
     if (Test-DriverLoaded) { throw 'The driver is still loaded, so nothing was deleted. Restart the PC and run this again.' }
 }
 foreach ($n in $entries) {
     Invoke-Step "Delete the entry $n" { if (Test-Entry $n) { & sc.exe delete $n | Out-Null } }
 }
-Invoke-Step "Delete $dir" {
+Invoke-Step "Delete $dir, with your rules and history" {
     for ($i = 0; (Test-Path $dir) -and $i -lt 20; $i++) {   # Windows may hold the programs for a moment
         Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
         if (Test-Path $dir) { Start-Sleep -Milliseconds 250 }
