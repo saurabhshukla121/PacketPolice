@@ -5,7 +5,7 @@ use std::io;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tattle_win::clock::ProcId;
-use tattle_win::state::{Phase, StateDir};
+use tattle_win::state::StateDir;
 use tattle_win::{driver, GUARD, SERVICE};
 use windows_service::service::{Service, ServiceAccess, ServiceState};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
@@ -40,7 +40,7 @@ pub fn off() -> bool {
 
 pub fn on() -> Result<(), String> {
     let state = StateDir::installed().map_err(|_| "Tattle is not installed.".to_string())?;
-    if filtering(&state) {
+    if state.filtering() {
         state.forgive().map_err(|e| e.to_string())?;
     } else {
         stop(SERVICE); // it may be running without the driver
@@ -49,7 +49,7 @@ pub fn on() -> Result<(), String> {
     }
     for name in [GUARD, SERVICE] { start(name).map_err(|e| format!("{name} did not start: {e}"))?; }
     let begun = Instant::now();
-    while !filtering(&state) && state_of(SERVICE) != Some(ServiceState::Running) && begun.elapsed() < 2 * PATIENCE {
+    while !state.filtering() && state_of(SERVICE) != Some(ServiceState::Running) && begun.elapsed() < 2 * PATIENCE {
         sleep(Duration::from_millis(100));
     }
     status()
@@ -69,10 +69,6 @@ pub fn status() -> Result<(), String> {
     println!("Driver: {}", if driver::loaded() { "loaded" } else { "not loaded" });
     println!("{}", state.note());
     Ok(())
-}
-
-fn filtering(state: &StateDir) -> bool {
-    driver::loaded() && state.read_beat().is_some_and(|b| b.phase == Phase::Running && b.service.alive())
 }
 
 fn service(name: &str) -> windows_service::Result<Service> {

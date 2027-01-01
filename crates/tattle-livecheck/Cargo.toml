@@ -1,0 +1,11 @@
+[package]
+name = "tattle-livecheck"
+description = "Developer-only measurements with the real driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tattle-win = { path = "../tattle-win" }
+windows-service = "0.8.1"

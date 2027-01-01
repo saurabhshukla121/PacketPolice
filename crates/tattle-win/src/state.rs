@@ -65,6 +65,11 @@ impl StateDir {
     pub fn write_beat(&self, b: &Beat) { self.shared.write(b) }
     pub fn read_beat(&self) -> Option<Beat> { self.shared.read() }
 
+    /// True while a live service answers the loaded driver.
+    pub fn filtering(&self) -> bool {
+        crate::driver::loaded() && self.read_beat().is_some_and(|b| b.phase == Phase::Running && b.service.alive())
+    }
+
     /// None if someone else still has it after `wait`.
     pub fn lock(&self, wait: Duration) -> io::Result<Option<DriverLock>> {
         let start = Instant::now();

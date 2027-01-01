@@ -99,6 +99,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tattle-livecheck"
+version = "0.1.0"
+dependencies = [
+ "tattle-win",
+ "windows-service",
+]
+
+[[package]]
 name = "tattle-service"
 version = "0.1.0"
 dependencies = [
