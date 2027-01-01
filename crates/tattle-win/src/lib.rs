@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod data;
 pub mod device;
+pub mod dnslog;
 pub mod driver;
 pub mod host;
 pub mod program;
