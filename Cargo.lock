@@ -207,6 +207,8 @@ dependencies = [
 name = "tattle-win"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "sha2",
  "tattle-core",
  "windows-service",

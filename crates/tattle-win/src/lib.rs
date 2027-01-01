@@ -5,6 +5,8 @@ pub mod data;
 pub mod device;
 pub mod driver;
 pub mod host;
+pub mod program;
+pub mod signature;
 pub mod state;
 
 /// The names Windows knows our parts by.

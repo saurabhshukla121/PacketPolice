@@ -28,7 +28,7 @@ pub fn awake() -> Duration {
 pub fn go_first() { unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) }; }
 
 /// Windows reuses process numbers, so the start time is part of the identity.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProcId {
     pub pid: u32,
     pub started: u64,
@@ -41,7 +41,7 @@ impl ProcId {
 
     /// None if there is no such running process.
     pub fn of(pid: u32) -> Option<Self> {
-        let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
+        let p = Opened::open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
         (p.running()).then_some(Self { pid, started: p.started()? })
     }
 
@@ -50,11 +50,11 @@ impl ProcId {
     /// Ends the process, but only if it is still the same one.
     pub fn terminate(&self) -> io::Result<()> {
         let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
-        let p = Process::open(self.pid, access).or_else(|e| {
+        let p = Opened::open(self.pid, access).or_else(|e| {
             if e.raw_os_error() != Some(ERROR_ACCESS_DENIED as i32) { return Err(e); }
             // An administrator may end a system service only with this privilege switched on.
             enable_debug_privilege()?;
-            Process::open(self.pid, access)
+            Opened::open(self.pid, access)
         })?;
         if p.started() != Some(self.started) {
             return Err(io::Error::new(io::ErrorKind::NotFound, "that process is already gone"));
@@ -63,18 +63,19 @@ impl ProcId {
     }
 }
 
-struct Process(HANDLE);
+/// Closes the handle when dropped.
+pub(crate) struct Opened(pub HANDLE);
 
-impl Process {
-    fn open(pid: u32, access: u32) -> io::Result<Self> {
+impl Opened {
+    pub fn open(pid: u32, access: u32) -> io::Result<Self> {
         let h = unsafe { OpenProcess(access, 0, pid) };
         if h.is_null() { Err(io::Error::last_os_error()) } else { Ok(Self(h)) }
     }
-    fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         let mut code = 0;
         unsafe { GetExitCodeProcess(self.0, &mut code) != 0 && code == STILL_ACTIVE }
     }
-    fn started(&self) -> Option<u64> {
+    pub fn started(&self) -> Option<u64> {
         let mut t = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
         let [a, b, c, d] = &mut t;
         let ok = unsafe { GetProcessTimes(self.0, a, b, c, d) } != 0;
@@ -82,7 +83,7 @@ impl Process {
     }
 }
 
-impl Drop for Process {
+impl Drop for Opened {
     fn drop(&mut self) { unsafe { CloseHandle(self.0); } }
 }
 
@@ -92,7 +93,7 @@ fn enable_debug_privilege() -> io::Result<()> {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) == 0 {
             return Err(io::Error::last_os_error());
         }
-        let token = Process(token); // closes the handle
+        let token = Opened(token); // closes the handle
         let mut luid = LUID { LowPart: 0, HighPart: 0 };
         if LookupPrivilegeValueW(null(), wide("SeDebugPrivilege").as_ptr(), &mut luid) == 0 {
             return Err(io::Error::last_os_error());
