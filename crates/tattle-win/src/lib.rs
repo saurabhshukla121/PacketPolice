@@ -9,6 +9,7 @@ pub mod host;
 pub mod program;
 pub mod signature;
 pub mod state;
+pub mod wfp;
 
 /// The names Windows knows our parts by.
 pub const SERVICE: &str = "TattleService";

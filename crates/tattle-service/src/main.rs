@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The filtering service: loads the driver and answers it by the user's rules.
 mod asker;
+mod blocks;
 mod engine;
 mod lifecycle;
 mod platform;
@@ -8,6 +9,7 @@ mod pump;
 mod world;
 
 use asker::Asker;
+use blocks::Blocks;
 use engine::Engine;
 use lifecycle::{failed, start, stop, Started};
 use platform::Windows;
@@ -16,13 +18,14 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, SystemTime};
 use tattle_core::message::{NewConn, Verdict};
+use tattle_core::ruleset::Ruleset;
 use tattle_win::clock::boot_id;
 use tattle_win::data::{DataDir, Watch};
 use tattle_win::dnslog::{clear_dns_cache, DnsLog};
 use tattle_win::host::Host;
 use tattle_win::signature::Signatures;
 use tattle_win::state::StateDir;
-use tattle_win::SERVICE;
+use tattle_win::{wfp, SERVICE};
 use windows_service::service::ServiceAccess;
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
@@ -66,6 +69,8 @@ fn service_main(_: Vec<OsString>) {
     }
     clear_dns_cache();
     world::check_running(&signatures, &rules, Duration::from_secs(3));
+    let mut blocks = Blocks::new(&data, signatures.clone());
+    if let Err(e) = blocks.update(&rules) { state.log(&format!("service: saving the permanent blocks: {e}")); }
     let _asker = Asker::start(engine.clone());
 
     let e = engine.clone();
@@ -75,7 +80,8 @@ fn service_main(_: Vec<OsString>) {
         state.log(&format!("service: {text}"));
         let _ = state.set_note(&format!("{} {text}", state.note()));
     }
-    look_after(engine, watch, signatures.clone(), state.clone());
+    let filtering = started == Started::Filtering;
+    look_after(engine, rules, watch, blocks, filtering, signatures.clone(), state.clone());
     let _ = host.running();
     // Leaving without saying "stopped" makes Windows restart the service.
     if started == Started::Busy { std::process::exit(1); }
@@ -97,15 +103,34 @@ fn service_main(_: Vec<OsString>) {
 }
 
 /// Every second: notices new rules, ends temporary ones and tidies up.
-fn look_after(engine: Arc<Engine>, mut watch: Watch, signatures: Arc<Signatures>, state: Arc<StateDir>) {
+fn look_after(engine: Arc<Engine>, mut rules: Ruleset, mut watch: Watch, mut blocks: Blocks, filtering: bool,
+    signatures: Arc<Signatures>, state: Arc<StateDir>) {
     thread::spawn(move || for second in 1u64.. {
         thread::sleep(Duration::from_secs(1));
+        let mut changed = false;
         match watch.look() {
-            Some(Ok(rules)) => engine.send(&engine.set_rules(rules)),
+            Some(Ok(new)) => {
+                rules = new;
+                changed = true;
+                engine.send(&engine.set_rules(rules.clone()));
+            }
             Some(Err(e)) => state.log(&format!("service: the new rules cannot be used, the old ones stay: {e}")),
             None => {}
         }
         engine.tick();
+        // Programs that were checked since can add paths to the blocks.
+        if changed || second % 10 == 0 {
+            match blocks.update(&rules) {
+                Ok(true) if !filtering && state.load_state().is_ok_and(|s| !s.held) => {
+                    state.log(&format!("service: {}", wfp::apply_saved(&DataDir::installed())));
+                }
+                Ok(_) => {}
+                // The next round tries again, but the log must not fill up.
+                Err(e) => if changed { state.log(&format!("service: saving the permanent blocks: {e}")); }
+            }
+        }
+        // The guard may have set them while this service was starting.
+        if second == 10 && filtering { let _ = wfp::remove(); }
         if second % 30 == 0 { signatures.save(); }
     });
 }

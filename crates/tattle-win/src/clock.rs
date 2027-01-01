@@ -3,6 +3,7 @@
 use crate::wide;
 use std::io;
 use std::ptr::{null, null_mut};
+use std::sync::mpsc;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, FILETIME, HANDLE, LUID};
 use windows_sys::Win32::Security::{
@@ -33,6 +34,13 @@ pub fn boot_id() -> u64 {
 
 /// Windows runs the calling thread before most others. Every new connection waits for the driver loop.
 pub fn go_first() { unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) }; }
+
+/// The result of `work`, or None if it takes longer than `most`. Then it goes on in the background.
+pub fn at_most<T: Send + 'static>(most: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tell, done) = mpsc::channel();
+    std::thread::spawn(move || { let _ = tell.send(work()); });
+    done.recv_timeout(most).ok()
+}
 
 /// Windows reuses process numbers, so the start time is part of the identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -149,6 +157,15 @@ mod tests {
             r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters", "/v", "BootId"]).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(text.trim().ends_with(&format!("0x{:x}", boot_id())), "{text} {:#x}", boot_id());
+    }
+
+    #[test]
+    fn stuck_filters_do_not_delay_the_internet() {
+        let begun = std::time::Instant::now();
+        assert_eq!(at_most(Duration::from_millis(500), || std::thread::sleep(Duration::from_secs(10))), None);
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        assert_eq!(at_most(Duration::from_secs(10), || 7), Some(7));
+        assert!(begun.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

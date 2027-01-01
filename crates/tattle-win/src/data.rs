@@ -6,11 +6,13 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use tattle_core::fallback::{self, Filter};
 use tattle_core::ruleset::Ruleset;
 use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
 
 const RULES: &str = "rules.json";
 const PREVIOUS: &str = "rules.previous.json";
+const BLOCKS: &str = "fallback.json";
 
 #[derive(Debug, Clone)]
 pub struct DataDir(PathBuf);
@@ -39,6 +41,20 @@ impl DataDir {
     pub fn save_rules(&self, r: &Ruleset) -> io::Result<()> {
         if let Ok(old) = self.read_rules() { self.write_safely(PREVIOUS, old.to_json().as_bytes())?; }
         self.write_safely(RULES, r.to_json().as_bytes())
+    }
+
+    /// What Windows' filters have to do when Tattle fails.
+    pub fn save_blocks(&self, filters: &[Filter]) -> io::Result<()> {
+        self.write_safely(BLOCKS, fallback::to_json(filters).as_bytes())
+    }
+
+    /// Nothing saved means no blocks.
+    pub fn read_blocks(&self) -> Result<Vec<Filter>, String> {
+        match fs::read_to_string(self.file(BLOCKS)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e.to_string()),
+            Ok(json) => fallback::parse(&json),
+        }
     }
 
     /// Changes whenever the rules are saved.
@@ -159,6 +175,17 @@ pub(crate) mod tests {
         fs::create_dir(t.dir.join("rules.json.new")).unwrap();
         assert!(t.save_rules(&with(2)).is_err());
         assert_eq!(t.load_rules(), (with(1), None));
+    }
+
+    #[test]
+    fn saved_blocks_come_back_and_damaged_ones_are_an_error() {
+        let t = Temp::new("blocks");
+        assert_eq!(t.read_blocks(), Ok(vec![]));
+        let block = Filter { block: true, program: None, remote: vec![], ports: Some((25, 25)), protocol: None, direction: None };
+        t.save_blocks(&[block.clone()]).unwrap();
+        assert_eq!(t.read_blocks(), Ok(vec![block]));
+        fs::write(t.dir.join("fallback.json"), "{").unwrap();
+        assert!(t.read_blocks().is_err());
     }
 
     #[test]

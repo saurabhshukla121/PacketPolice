@@ -24,6 +24,9 @@ pub trait Platform {
     fn version(&mut self) -> io::Result<[u8; 4]>;
     fn add_failure(&mut self, at: SystemTime);
     fn set_note(&mut self, text: &str);
+    /// Has Windows keep up the permanent blocks. Must be quick.
+    fn apply_fallback(&mut self);
+    fn remove_fallback(&mut self);
 }
 
 #[derive(Debug, PartialEq)]
@@ -35,10 +38,12 @@ pub enum Started {
     Busy,
 }
 
+const HELD: &str = "Driver off: you turned it off.";
 const STUCK: &str = "Driver could not be removed. Restart the PC.";
 
 pub fn start(p: &mut dyn Platform, now: SystemTime) -> Started {
     if !p.lock() {
+        p.apply_fallback();
         // Whoever has it may be stuck, and then nobody answers the driver.
         p.shutdown_driver();
         p.set_note("Driver off: another part of Tattle is still using it. Trying again.");
@@ -46,6 +51,7 @@ pub fn start(p: &mut dyn Platform, now: SystemTime) -> Started {
     }
     let result = match bring_up(p, now) {
         Ok(()) => {
+            p.remove_fallback();
             p.set_note("Driver on.");
             Started::Filtering
         }
@@ -56,6 +62,7 @@ pub fn start(p: &mut dyn Platform, now: SystemTime) -> Started {
 }
 
 fn idle(p: &mut dyn Platform, why: String) -> Started {
+    if why != HELD { p.apply_fallback(); }
     p.set_note(&why);
     Started::Idle(why)
 }
@@ -67,7 +74,7 @@ fn bring_up(p: &mut dyn Platform, now: SystemTime) -> Result<(), String> {
         Load::Yes => {}
         Load::AfterCrash => return Err(r#"Driver off: Windows stopped unexpectedly last time. Run "tattle-guard on" to try again."#.into()),
         Load::AfterFailures => return Err(r#"Driver off: it failed 3 times in 10 minutes. Run "tattle-guard on" to try again."#.into()),
-        Load::HeldByUser => return Err("Driver off: you turned it off.".into()),
+        Load::HeldByUser => return Err(HELD.into()),
     }
     p.mark_loaded().map_err(|e| describe(e.into()))?;
     p.beat(Phase::Loading);
@@ -108,6 +115,7 @@ pub fn stop(p: &mut dyn Platform, was: &Started) {
 
 /// The driver stopped talking to us. Returns the exit code that makes Windows restart the service.
 pub fn failed(p: &mut dyn Platform, now: SystemTime) -> i32 {
+    p.apply_fallback(); // before the driver goes and lets everything through
     p.lock();
     p.add_failure(now);
     if !remove(p) { p.set_note(STUCK); }
@@ -163,6 +171,8 @@ mod tests {
         fn start_pump(&mut self) { self.did("pump") }
         fn version(&mut self) -> io::Result<[u8; 4]> { self.did("version"); Ok(self.version) }
         fn add_failure(&mut self, _: SystemTime) { self.did("failure") }
+        fn apply_fallback(&mut self) { self.did("blocks") }
+        fn remove_fallback(&mut self) { self.did("no blocks") }
         fn set_note(&mut self, text: &str) { self.note = text.into() }
     }
 
@@ -172,8 +182,38 @@ mod tests {
     fn start_follows_the_decided_order() {
         let mut p = Fake::default();
         assert_eq!(start(&mut p, NOW), Started::Filtering);
-        assert_eq!(p.calls, ["lock", "mark", "beat Loading", "load", "pump", "version", "beat Running", "release"]);
+        assert_eq!(p.calls, ["lock", "mark", "beat Loading", "load", "pump", "version", "beat Running", "no blocks", "release"]);
         assert_eq!(p.note, "Driver on.");
+    }
+
+    #[test]
+    fn filters_go_only_after_the_driver_answers() {
+        let mut p = Fake::default();
+        start(&mut p, NOW);
+        let at = |what: &str| p.calls.iter().position(|c| c == what).unwrap();
+        assert!(at("no blocks") > at("version") && !p.has("blocks"));
+        let mut p = Fake { version: [2, 1, 1, 0], ..Default::default() };
+        start(&mut p, NOW);
+        assert!(p.has("blocks") && !p.has("no blocks"));
+    }
+
+    #[test]
+    fn idle_after_a_crash_applies_blocks() {
+        for state in [LoadState { marker: true, ..Default::default() }, LoadState { failures: vec![NOW; 3], ..Default::default() }] {
+            let mut p = Fake { state, ..Default::default() };
+            start(&mut p, NOW);
+            assert_eq!(p.calls, ["lock", "blocks", "release"]);
+        }
+    }
+
+    #[test]
+    fn switched_off_by_the_user_applies_nothing() {
+        let mut p = Fake { state: LoadState { held: true, ..Default::default() }, ..Default::default() };
+        start(&mut p, NOW);
+        assert_eq!(p.calls, ["lock", "release"]);
+        let mut p = Fake::default();
+        stop(&mut p, &Started::Filtering);
+        assert!(!p.has("blocks"));
     }
 
     #[test]
@@ -187,14 +227,14 @@ mod tests {
     fn stuck_leftover_is_not_loaded_over() {
         let mut p = Fake { leftover: true, unloads: false, ..Default::default() };
         assert_eq!(start(&mut p, NOW), Started::Idle("Driver could not be removed. Restart the PC.".into()));
-        assert!(!p.has("load") && !p.has("clear") && p.has("release"));
+        assert!(!p.has("load") && !p.has("clear") && p.has("blocks") && p.has("release"));
     }
 
     #[test]
     fn busy_lock_restores_traffic_and_asks_for_another_try() {
         let mut p = Fake { locks: false, leftover: true, ..Default::default() };
         assert_eq!(start(&mut p, NOW), Started::Busy);
-        assert_eq!(p.calls, ["lock", "shutdown"]);
+        assert_eq!(p.calls, ["lock", "blocks", "shutdown"]);
         assert_eq!(p.note, "Driver off: another part of Tattle is still using it. Trying again.");
     }
 
@@ -210,7 +250,7 @@ mod tests {
             let mut p = Fake { load: Some(error), ..Default::default() };
             assert_eq!(start(&mut p, NOW), Started::Idle(text.into()));
             assert_eq!(p.note, text);
-            assert_eq!(p.calls, ["lock", "mark", "beat Loading", "load", "unload", "clear", "beat Off", "release"]);
+            assert_eq!(p.calls, ["lock", "mark", "beat Loading", "load", "unload", "clear", "beat Off", "blocks", "release"]);
         }
     }
 
@@ -218,7 +258,7 @@ mod tests {
     fn wrong_version_is_unloaded_again() {
         let mut p = Fake { version: [2, 1, 1, 0], ..Default::default() };
         assert_eq!(start(&mut p, NOW), Started::Idle("Driver off: the driver file is not the expected version.".into()));
-        assert_eq!(p.calls[4..], ["pump", "version", "unload", "clear", "beat Off", "release"]);
+        assert_eq!(p.calls[4..], ["pump", "version", "unload", "clear", "beat Off", "blocks", "release"]);
     }
 
     #[test]
@@ -234,7 +274,7 @@ mod tests {
             let mut p = Fake { state, ..Default::default() };
             assert_eq!(start(&mut p, NOW), Started::Idle(text.into()));
             assert_eq!(p.note, text);
-            assert_eq!(p.calls, ["lock", "release"], "{text}");
+            assert!(!p.calls.iter().any(|c| ["mark", "load", "unload"].contains(&c.as_str())), "{text}");
         }
     }
 
@@ -242,7 +282,7 @@ mod tests {
     fn pump_ending_without_a_stop_is_a_failure() {
         let mut p = Fake::default();
         assert_eq!(failed(&mut p, NOW), 1);
-        assert_eq!(p.calls, ["lock", "failure", "unload", "clear", "release"]);
+        assert_eq!(p.calls, ["blocks", "lock", "failure", "unload", "clear", "release"]);
     }
 
     #[test]

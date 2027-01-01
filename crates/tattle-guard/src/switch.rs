@@ -7,11 +7,13 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tattle_win::clock::ProcId;
 use tattle_win::state::StateDir;
-use tattle_win::{driver, GUARD, SERVICE};
+use tattle_win::{driver, wfp, GUARD, SERVICE};
 use windows_service::service::{Service, ServiceAccess, ServiceState};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 const PATIENCE: Duration = Duration::from_secs(5);
+
+const STILL_BLOCKING: &str = "Tattle is off, but Windows still blocks what your rules block. Restart the PC.";
 
 const RESCUE_AFTER: Duration = Duration::from_millis(1500);
 
@@ -30,13 +32,17 @@ pub fn off() -> bool {
     let _lock = state.as_ref().and_then(|s| s.lock(Duration::from_secs(3)).ok().flatten());
     let was_loaded = driver::loaded();
     let gone = driver::unload(&log);
+    // Only now, because the guard or the service could have set them until they stopped.
+    let open = wfp::remove();
+    if let Err(e) = &open { log(&format!("removing the permanent blocks: {e}")); }
+    let open = open.is_ok();
     if let Some(s) = &state {
         // Without a loaded driver the marker is the warning from a blue screen; keep that.
         if was_loaded && gone { report("clearing the marker", s.clear_loaded()); }
-        let _ = s.set_note(if gone { "Driver off: you turned it off." } else { STUCK });
+        let _ = s.set_note(match (gone, open) { (false, _) => STUCK, (_, false) => STILL_BLOCKING, _ => "Driver off: you turned it off." });
     }
-    println!("{}", if gone { "Internet restored. Tattle is off." } else { STUCK });
-    gone
+    println!("{}", match (gone, open) { (false, _) => STUCK, (_, false) => STILL_BLOCKING, _ => "Internet restored. Tattle is off." });
+    gone && open
 }
 
 /// Does `work`, and if that takes longer than `wait`, does `rescue` meanwhile.

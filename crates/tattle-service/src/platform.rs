@@ -13,10 +13,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 use tattle_core::load::LoadState;
 use tattle_win::clock::{self, awake, ProcId};
+use tattle_win::data::DataDir;
 use tattle_win::device::{Device, DriverLink};
 use tattle_win::driver::{self, LoadError};
 use tattle_win::state::{Beat, DriverLock, Phase, StateDir};
-use tattle_win::INSTALL_DIR;
+use tattle_win::{wfp, INSTALL_DIR};
 
 const LOCK_WAIT: Duration = Duration::from_secs(8);
 const EVENT_STUCK: Duration = Duration::from_secs(2);
@@ -160,6 +161,10 @@ impl Platform for Windows {
     fn set_note(&mut self, text: &str) {
         self.state.log(&format!("service: {text}"));
         let _ = self.state.set_note(text);
+    }
+    fn apply_fallback(&mut self) { self.state.log(&format!("service: {}", wfp::apply_saved(&DataDir::installed()))); }
+    fn remove_fallback(&mut self) {
+        if let Err(e) = wfp::remove() { self.state.log(&format!("service: removing the permanent blocks: {e}")); }
     }
 }
 
