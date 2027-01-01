@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tattle_core::fallback::{self, Filter};
 use tattle_core::ruleset::Ruleset;
-use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
 
 const RULES: &str = "rules.json";
 const PREVIOUS: &str = "rules.previous.json";
@@ -35,6 +35,13 @@ impl DataDir {
 
     fn read(&self, name: &str) -> Result<Ruleset, String> {
         Ruleset::parse(&fs::read_to_string(self.file(name)).map_err(|e| e.to_string())?)
+    }
+
+    /// None if Windows does not say.
+    pub fn free_space(&self) -> Option<u64> {
+        let mut free = 0;
+        let ok = unsafe { GetDiskFreeSpaceExW(wide(&self.0).as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+        (ok != 0).then_some(free)
     }
 
     /// Keeps the version before, unless that one is damaged.
@@ -176,6 +183,9 @@ pub(crate) mod tests {
         assert!(t.save_rules(&with(2)).is_err());
         assert_eq!(t.load_rules(), (with(1), None));
     }
+
+    #[test]
+    fn free_space_is_known() { assert!(Temp::new("space").free_space().is_some_and(|n| n > 0)); }
 
     #[test]
     fn saved_blocks_come_back_and_damaged_ones_are_an_error() {

@@ -56,6 +56,15 @@ pub struct Running {
 }
 
 impl Running {
+    pub fn new(process: Process, is_service: bool) -> Self {
+        Self { process, publisher: OnceLock::new(), started_by: OnceLock::new(), services: Mutex::default(), is_service }
+    }
+
+    /// Whether everything that can be found out about it is known.
+    pub fn complete(&self) -> bool {
+        self.publisher.get().is_some() && self.started_by.get().is_some() && (!self.is_service || lock(&self.services).is_some())
+    }
+
     /// The Windows services in this process, as far as known.
     pub fn services(&self) -> Vec<String> { lock(&self.services).as_ref().map(|(_, s)| s.clone()).unwrap_or_default() }
 }
@@ -68,6 +77,8 @@ pub struct Open {
     pub name: Option<String>,
     pub allowed: bool,
     pub rule: Option<u64>,
+    /// No rule decided yet whether the user wants it.
+    pub review: bool,
     /// It is older than Tattle, so nobody decided about its beginning.
     pub already_open: bool,
 }
@@ -215,7 +226,7 @@ impl Engine {
         let program = pid.and_then(|pid| self.world.process(pid)).map(|p| self.running(p));
         let mut inner = lock(&self.inner);
         if inner.open.len() >= MAX_OPEN { self.make_room(&mut inner); }
-        let about = Open { flow: c.flow.clone(), direction, program, name: None, allowed: true, rule: None, already_open };
+        let about = Open { flow: c.flow.clone(), direction, program, name: None, allowed: true, rule: None, review: true, already_open };
         self.remember(&mut inner, Conn { about, waiting: Some((now, vec![c.id])), last: now, ended: None });
         let mut commands = Vec::new();
         self.review(&mut inner, &c.flow, now, Patience::Wait, &mut commands);
@@ -249,7 +260,7 @@ impl Engine {
     fn decide_packet(&self, c: &NewConn) -> Verdict {
         let direction = if c.inbound { Direction::In } else { Direction::Out };
         let facts = facts(&c.flow, direction, None, Fact::Known(None), None);
-        let allowed = lock(&self.inner).judge(&facts, Patience::GiveUp, false, self.boot).is_ok_and(|(allowed, _)| allowed);
+        let allowed = lock(&self.inner).judge(&facts, Patience::GiveUp, false, self.boot).is_ok_and(|(allowed, ..)| allowed);
         if allowed { Verdict::AcceptPacket } else { Verdict::Block }
     }
 
@@ -259,10 +270,10 @@ impl Engine {
         let named = |path: &str, name: &str| path.to_lowercase().ends_with(name);
         let is_service = named(&p.path, r"\svchost.exe")
             || p.parent.and_then(|by| self.world.process(by.pid)).is_some_and(|by| named(&by.path, r"\services.exe"));
-        let (publisher, started_by) = (OnceLock::new(), OnceLock::new());
-        if let Some(known) = self.world.known_publisher(&p) { let _ = publisher.set(known); }
-        if p.parent.is_none() { let _ = started_by.set(None); }
-        let program = Arc::new(Running { process: p, publisher, started_by, services: Mutex::default(), is_service });
+        let program = Running::new(p, is_service);
+        if let Some(known) = self.world.known_publisher(&program.process) { let _ = program.publisher.set(known); }
+        if program.process.parent.is_none() { let _ = program.started_by.set(None); }
+        let program = Arc::new(program);
         let mut inner = lock(&self.inner);
         inner.programs.insert(program.process.id, Known { program: program.clone(), flows: HashSet::new() });
         // Useful for history and for later rules, but nobody waits for it.
@@ -416,17 +427,17 @@ impl Engine {
         if named { inner.has_name(flow); }
         let conn = inner.open.get_mut(flow).expect("still there");
         if named { conn.about.name = found; }
-        let (allowed, rule) = match judged {
+        let (allowed, rule, review) = match judged {
             Ok(answer) => answer,
             // It was there before us, so it may go on until we know better.
-            Err(_) if waits && already_open => (true, None),
+            Err(_) if waits && already_open => (true, None, true),
             Err(_) => {
                 if named && !waits { (self.tell)(Note::Changed(conn.about.clone())); }
                 return;
             }
         };
         let before = (conn.about.allowed, conn.about.rule);
-        (conn.about.allowed, conn.about.rule) = (allowed, rule);
+        (conn.about.allowed, conn.about.rule, conn.about.review) = (allowed, rule, review);
         if let Some((_, ids)) = conn.waiting.take() {
             commands.extend(ids.into_iter().map(|id| Command::Verdict(id, conn.verdict())));
             (self.tell)(Note::Opened(conn.about.clone()));
@@ -548,11 +559,11 @@ impl Engine {
 }
 
 impl Inner {
-    /// Allowed or not and by which rule, or what has to be found out first.
-    fn judge(&self, f: &Facts, patience: Patience, already_open: bool, boot: u64) -> Result<(bool, Option<u64>), Need> {
+    /// Allowed or not, by which rule, and whether the user should look at it, or what has to be found out first.
+    fn judge(&self, f: &Facts, patience: Patience, already_open: bool, boot: u64) -> Result<(bool, Option<u64>, bool), Need> {
         match find(&self.rules, f, SystemTime::now(), boot, patience) {
-            Found::Rule(id, action) => Ok((action != Action::Deny, Some(id))), // asking comes with the alerts
-            Found::NoRule => Ok((already_open || self.mode == Mode::SilentAllow, None)),
+            Found::Rule(id, action) => Ok((action != Action::Deny, Some(id), action == Action::Ask)), // asking comes with the alerts
+            Found::NoRule => Ok((already_open || self.mode == Mode::SilentAllow, None, true)),
             Found::Need(need) => Err(need),
         }
     }
@@ -710,6 +721,15 @@ mod tests {
     }
     fn answer(name: &str, ip: &str) -> Answer { Answer { name: name.into(), addresses: vec![ip.parse().unwrap()] } }
     fn quick() -> Fake { Fake { known: true, ..Default::default() } }
+
+    #[test]
+    fn what_no_rule_decided_is_marked_for_review() {
+        for (rules, review) in [(vec![], true), (vec![rule(Action::Ask)], true), (vec![rule(Action::Allow)], false)] {
+            let r = Run::new(quick(), Mode::SilentAllow, rules);
+            assert_eq!(r.ask(1, 7, WEB), Some(Verdict::Accept));
+            assert_eq!(r.opened()[0].review, review);
+        }
+    }
 
     #[test]
     fn no_rule_allows_or_denies_by_mode() {

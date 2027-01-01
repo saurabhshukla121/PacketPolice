@@ -13,4 +13,5 @@ livecheck = []
 [dependencies]
 tattle-core = { path = "../tattle-core" }
 tattle-win = { path = "../tattle-win" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 windows-service = "0.8.1"

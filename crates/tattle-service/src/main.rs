@@ -6,6 +6,7 @@ mod engine;
 mod lifecycle;
 mod platform;
 mod pump;
+mod recorder;
 mod world;
 
 use asker::Asker;
@@ -13,6 +14,7 @@ use blocks::Blocks;
 use engine::Engine;
 use lifecycle::{failed, start, stop, Started};
 use platform::Windows;
+use recorder::Recorder;
 use std::ffi::OsString;
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -61,7 +63,10 @@ fn service_main(_: Vec<OsString>) {
     let (rules, complaint) = data.load_rules();
     let signatures = Arc::new(Signatures::open(&data));
     let world = Arc::new(world::Windows::new(signatures.clone()));
-    let engine = Arc::new(Engine::new(world.clone(), rules.clone(), boot_id(), |_| {}));
+    let s = state.clone();
+    let recorder = Arc::new(Recorder::start(&data, move |t| s.log(&format!("service: {t}"))));
+    let r = recorder.clone();
+    let engine = Arc::new(Engine::new(world.clone(), rules.clone(), boot_id(), move |n| r.tell(n)));
     let e = engine.clone();
     match DnsLog::start(move |pid, answer| e.learn(&answer, Some(pid))) {
         Ok(dns) => world.listen(Some(dns)),
@@ -89,7 +94,9 @@ fn service_main(_: Vec<OsString>) {
         match next(&messages, &state, &windows) {
             Message::PumpEnded(why) if started == Started::Filtering => {
                 state.log(&format!("service: the driver stopped answering: {why:?}"));
-                std::process::exit(failed(&mut windows, SystemTime::now()));
+                let code = failed(&mut windows, SystemTime::now());
+                recorder.stop();
+                std::process::exit(code);
             }
             Message::PumpEnded(_) => {} // an expected end, after a driver that was refused
             Message::Stop => break,
@@ -99,6 +106,7 @@ fn service_main(_: Vec<OsString>) {
     stop(&mut windows, &started);
     world.listen(None);
     signatures.save();
+    recorder.stop();
     let _ = host.stopped(0);
 }
 
