@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The user's rules and everything else Tattle keeps. The installer closes the folder to
+//! everyone but Windows and administrators.
+use crate::{wide, INSTALL_DIR};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use tattle_core::ruleset::Ruleset;
+use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+
+const RULES: &str = "rules.json";
+const PREVIOUS: &str = "rules.previous.json";
+
+#[derive(Debug, Clone)]
+pub struct DataDir(PathBuf);
+
+impl DataDir {
+    pub fn installed() -> Self { Self(Path::new(INSTALL_DIR).join("data")) }
+    pub fn for_test(dir: &Path) -> Self { Self(dir.into()) }
+    pub fn file(&self, name: &str) -> PathBuf { self.0.join(name) }
+
+    /// For starting up: always gives rules to work with, and says so if they are not the saved ones.
+    pub fn load_rules(&self) -> (Ruleset, Option<String>) {
+        if let Ok(r) = self.read_rules() { return (r, None); }
+        if let Ok(r) = self.read(PREVIOUS) { return (r, Some("Rules could not be read. Using the previous version.".into())); }
+        if !self.file(RULES).exists() && !self.file(PREVIOUS).exists() { return (Ruleset::default(), None); }
+        (Ruleset::default(), Some("Rules could not be read. Only built-in rules apply.".into()))
+    }
+
+    /// The saved rules, or why they cannot be used.
+    pub fn read_rules(&self) -> Result<Ruleset, String> { self.read(RULES) }
+
+    fn read(&self, name: &str) -> Result<Ruleset, String> {
+        Ruleset::parse(&fs::read_to_string(self.file(name)).map_err(|e| e.to_string())?)
+    }
+
+    /// Keeps the version before, unless that one is damaged.
+    pub fn save_rules(&self, r: &Ruleset) -> io::Result<()> {
+        if let Ok(old) = self.read_rules() { self.write_safely(PREVIOUS, old.to_json().as_bytes())?; }
+        self.write_safely(RULES, r.to_json().as_bytes())
+    }
+
+    /// Changes whenever the rules are saved.
+    pub fn stamp(&self) -> Option<(u64, SystemTime)> {
+        let m = fs::metadata(self.file(RULES)).ok()?;
+        Some((m.len(), m.modified().ok()?))
+    }
+
+    /// Whoever reads the file finds either all of the old or all of the new content, even after a power cut.
+    pub fn write_safely(&self, name: &str, data: &[u8]) -> io::Result<()> {
+        let new = self.file(&format!("{name}.new"));
+        let mut f = File::create(&new)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        let ok = unsafe {
+            MoveFileExW(wide(&new).as_ptr(), wide(self.file(name)).as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+        };
+        if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use tattle_core::rule::{Action, Rule};
+
+    pub struct Temp { pub dir: PathBuf, pub data: DataDir }
+    impl std::ops::Deref for Temp { type Target = DataDir; fn deref(&self) -> &DataDir { &self.data } }
+    impl Temp {
+        pub fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("tattle-data-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Temp { data: DataDir::for_test(&dir), dir }
+        }
+    }
+    impl Drop for Temp { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); } }
+
+    fn with(id: u64) -> Ruleset { Ruleset { rules: vec![Rule::new(id, Action::Deny)], ..Default::default() } }
+
+    #[test]
+    fn no_file_means_no_rules_and_no_complaint() {
+        assert_eq!(Temp::new("none").load_rules(), (Ruleset::default(), None));
+    }
+
+    #[test]
+    fn saved_rules_come_back() {
+        let t = Temp::new("save");
+        let before = t.stamp();
+        for id in [1, 2] {
+            t.save_rules(&with(id)).unwrap();
+            assert_eq!(t.load_rules(), (with(id), None));
+            assert_eq!(t.read_rules(), Ok(with(id)));
+        }
+        assert_ne!(t.stamp(), before);
+    }
+
+    #[test]
+    fn damaged_file_uses_the_previous_one() {
+        let t = Temp::new("damaged");
+        t.save_rules(&with(1)).unwrap();
+        t.save_rules(&with(2)).unwrap();
+        fs::write(t.dir.join("rules.json"), "{ not rules").unwrap();
+        assert_eq!(t.load_rules(), (with(1), Some("Rules could not be read. Using the previous version.".into())));
+        assert!(t.read_rules().is_err());
+        t.save_rules(&with(3)).unwrap(); // must not replace the good copy by the damaged file
+        fs::write(t.dir.join("rules.json"), "").unwrap();
+        assert_eq!(t.load_rules().0, with(1));
+    }
+
+    #[test]
+    fn both_damaged_leaves_the_built_in_rules() {
+        let t = Temp::new("both");
+        for f in ["rules.json", "rules.previous.json"] { fs::write(t.dir.join(f), [0xFF, 0]).unwrap(); }
+        assert_eq!(t.load_rules(), (Ruleset::default(), Some("Rules could not be read. Only built-in rules apply.".into())));
+    }
+
+    #[test]
+    fn missing_file_with_a_previous_one_is_not_normal() {
+        let t = Temp::new("gone");
+        t.save_rules(&with(1)).unwrap();
+        t.save_rules(&with(2)).unwrap();
+        fs::remove_file(t.dir.join("rules.json")).unwrap();
+        assert_eq!(t.load_rules(), (with(1), Some("Rules could not be read. Using the previous version.".into())));
+    }
+
+    #[test]
+    fn failed_save_keeps_the_old_file() {
+        let t = Temp::new("failed");
+        t.save_rules(&with(1)).unwrap();
+        fs::create_dir(t.dir.join("rules.json.new")).unwrap();
+        assert!(t.save_rules(&with(2)).is_err());
+        assert_eq!(t.load_rules(), (with(1), None));
+    }
+}

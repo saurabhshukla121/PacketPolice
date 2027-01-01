@@ -5,4 +5,5 @@ pub mod load;
 pub mod message;
 pub mod names;
 pub mod rule;
+pub mod ruleset;
 pub mod watch;

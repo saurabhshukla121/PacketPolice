@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Everything both services need from Windows.
 pub mod clock;
+pub mod data;
 pub mod device;
 pub mod driver;
 pub mod host;
