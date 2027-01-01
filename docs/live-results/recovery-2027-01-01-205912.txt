@@ -1,0 +1,94 @@
+﻿INFO     recovery, 2027-01-01 20:59, Windows build 10.0.26300.0
+INFO     WARP before: service Running, adapter Up
+INFO       internet back after 0.1 s
+PASS     service killed during a hold (2.4 s)
+INFO       internet back after 7.4 s
+PASS     service frozen (8.4 s)
+INFO       internet back after 1.6 s
+PASS     switched off while the whole service is frozen (7.2 s)
+PASS     guard killed (5.3 s)
+INFO       internet back after 1.1 s
+PASS     both killed (2.2 s)
+INFO       internet back after 0.1 s
+PASS     three failures (3.5 s)
+INFO       internet back after 0.1 s
+PASS     blue screen, simulated (1.7 s)
+INFO       internet back after 0.1 s
+PASS     clean stop (0.7 s)
+INFO     WARP after: service Running, adapter Up
+INFO     took 32 s, new crash dumps: 0
+OFF      Internet restored. Tattle is off.
+INFO     driver still loaded: False
+--- log
+1798817276.684 switch: off
+1798817279.408 guard: watching
+1798817279.921 service: starting
+1798817279.968 service: Driver on.
+1798817290.046 switch: off
+1798817290.047 guard: stopped
+1798817290.186 service: Driver off: Tattle is stopped.
+1798817290.352 switch: off
+1798817323.539 switch: off
+1798817326.272 guard: watching
+1798817326.290 service: starting
+1798817326.313 service: Driver on.
+1798817336.422 switch: off
+1798817336.424 guard: stopped
+1798817336.561 service: Driver off: Tattle is stopped.
+1798817336.711 switch: off
+1798817338.590 switch: off
+1798817341.282 guard: watching
+1798817341.391 service: starting
+1798817341.400 service: Driver on.
+1798817351.842 switch: off
+1798817351.844 guard: stopped
+1798817351.980 service: Driver off: Tattle is stopped.
+1798817352.133 switch: off
+1798817353.824 guard: watching
+1798817353.933 service: starting
+1798817353.941 service: Driver on.
+1798817355.141 guard: service Died, stepping in
+1798817355.168 guard: Recovered
+1798817356.095 service: starting
+1798817356.117 service: Driver on.
+1798817363.542 guard: service Hung, stepping in
+1798817363.576 guard: Recovered
+1798817364.561 service: starting
+1798817364.578 service: Driver on.
+1798817365.173 switch: off
+1798817365.174 guard: stopped
+1798817366.677 switch: stopping takes long, restoring the internet first
+1798817371.872 guard: watching
+1798817371.982 service: starting
+1798817371.990 service: Driver on.
+1798817373.110 guard: watching
+1798817379.191 guard: watching
+1798817379.235 service: starting
+1798817379.269 service: Driver on.
+1798817379.447 guard: service Died, stepping in
+1798817379.473 guard: Recovered
+1798817380.460 service: starting
+1798817380.473 service: Driver on.
+1798817380.767 guard: service Died, stepping in
+1798817380.802 guard: Recovered
+1798817381.652 service: starting
+1798817381.669 service: Driver on.
+1798817381.842 guard: service Died, stepping in
+1798817381.869 guard: Recovered
+1798817382.725 service: starting
+1798817382.732 service: Driver off: it failed 3 times in 10 minutes. Run "tattle-guard on" to try again.
+1798817382.986 service: starting
+1798817382.995 service: Driver on.
+1798817383.140 switch: off
+1798817383.142 guard: stopped
+1798817383.287 service: Driver off: Tattle is stopped.
+1798817383.427 service: starting
+1798817383.428 service: Driver off: Windows stopped unexpectedly last time. Run "tattle-guard on" to try again.
+1798817384.699 guard: watching
+1798817384.809 service: starting
+1798817384.818 service: Driver on.
+1798817384.950 switch: off
+1798817384.952 guard: stopped
+1798817385.087 service: Driver off: Tattle is stopped.
+1798817385.292 switch: off
+1798817385.472 switch: off

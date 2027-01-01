@@ -45,3 +45,14 @@ Each line: what was decided, why, and what it costs if it is wrong.
 
 - The lock wait counts time asleep, so sleeping during it gives a false timeout.
 - After a forced `off`, `uninstall-dev.ps1` may need a second run.
+
+## Live checks, 2027-01-01
+
+Run with the real driver on Windows build 26300, with Cloudflare WARP on. Raw results are in `docs/live-results/`.
+
+- Recovery: 8 of 8 cases passed. The longest was a frozen service, 7.4 s until the internet was back (limit 10 s).
+- Speed: connecting took 0.3, 5.3 and 4.0 ms longer in three runs (limit 20 ms).
+- 95% of answers within 2 ms: **missed in two of three runs** (3.01, 1.71 and 2.21 ms). It is a target, not one of the limits that stop the work, so the recovery check was run anyway, although the plan said to skip it after a failed limit. Cost if wrong: a slightly longer window for the known loss of packets on new UDP connections.
+- The known loss is confirmed: 1 of 6 DNS queries sent at once on a new connection was answered, and 6 of 6 without the driver.
+- The uninstaller left one empty registry key. It now uses `reg.exe`, which removed that key.
+- Still open: a real Windows restart with the driver loaded (Task 8, step 4b).

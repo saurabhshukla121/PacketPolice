@@ -1,0 +1,40 @@
+﻿INFO     speed, 2027-01-01 20:58, Windows build 10.0.26300.0
+INFO     WARP before: service Running, adapter Up
+INFO     without driver: remote_ms=19.266599999999997 local_ms=0.1142 spaced=6 burst=6 warm=6
+INFO     with driver:    remote_ms=23.2498 local_ms=0.2208 spaced=6 burst=1 warm=6
+INFO     Driver on. Answer time us: 50%=174 95%=2206
+INFO     connecting within the PC: +0.11 ms
+INFO     DNS burst on a new connection (known bug): 1/6, was 6/6
+FAIL     95% of answers within 2 ms: 2.21 ms
+PASS     connecting takes at most 20 ms longer: +4.0 ms
+PASS     spaced DNS queries: 6/6, was 6/6
+PASS     DNS burst on a known connection: 6/6, was 6/6
+INFO     WARP after: service Running, adapter Up
+INFO     took 15 s, new crash dumps: 0
+OFF      Internet restored. Tattle is off.
+INFO     driver still loaded: False
+--- log
+1798817276.684 switch: off
+1798817279.408 guard: watching
+1798817279.921 service: starting
+1798817279.968 service: Driver on.
+1798817290.046 switch: off
+1798817290.047 guard: stopped
+1798817290.186 service: Driver off: Tattle is stopped.
+1798817290.352 switch: off
+1798817323.539 switch: off
+1798817326.272 guard: watching
+1798817326.290 service: starting
+1798817326.313 service: Driver on.
+1798817336.422 switch: off
+1798817336.424 guard: stopped
+1798817336.561 service: Driver off: Tattle is stopped.
+1798817336.711 switch: off
+1798817338.590 switch: off
+1798817341.282 guard: watching
+1798817341.391 service: starting
+1798817341.400 service: Driver on.
+1798817351.842 switch: off
+1798817351.844 guard: stopped
+1798817351.980 service: Driver off: Tattle is stopped.
+1798817352.133 switch: off
