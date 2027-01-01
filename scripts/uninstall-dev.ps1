@@ -33,7 +33,8 @@ Invoke-Step "Delete $dir" {
     }
 }
 Invoke-Step 'Delete the Start menu shortcut' { if (Test-Path $shortcut) { Remove-Item $shortcut -Force } }
-Invoke-Step 'Delete HKLM\SOFTWARE\Tattle' { if (Test-Path HKLM:\SOFTWARE\Tattle) { Remove-Item HKLM:\SOFTWARE\Tattle -Recurse -Force } }
+# Not Remove-Item: it wants write access to all of HKLM\SOFTWARE, which can be refused even to administrators.
+Invoke-Step 'Delete HKLM\SOFTWARE\Tattle' { if (Test-Path HKLM:\SOFTWARE\Tattle) { & reg.exe delete HKLM\SOFTWARE\Tattle /f | Out-Null } }
 
 if (-not $WhatIfPreference) {
     $left = @($entries | Where-Object { Test-Entry $_ }) + @($dir, $shortcut, 'HKLM:\SOFTWARE\Tattle' | Where-Object { Test-Path $_ })
