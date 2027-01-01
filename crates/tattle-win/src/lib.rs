@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod device;
 pub mod driver;
+pub mod host;
 pub mod state;
 
 /// The names Windows knows our parts by.

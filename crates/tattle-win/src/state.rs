@@ -123,6 +123,16 @@ impl StateDir {
         self.clear_loaded()
     }
 
+    /// Adds a dated line to `log.txt`, which starts over at 1 MB. Losing a line is harmless.
+    pub fn log(&self, text: &str) {
+        let path = self.file("log.txt");
+        if fs::metadata(&path).is_ok_and(|m| m.len() > 1_000_000) { let _ = fs::remove_file(&path); }
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        if let Ok(mut f) = OpenOptions::new().append(true).create(true).open(path) {
+            let _ = f.write_all(format!("{}.{:03} {text}\n", at.as_secs(), at.subsec_millis()).as_bytes());
+        }
+    }
+
     pub fn set_note(&self, text: &str) -> io::Result<()> { fs::write(self.file("note"), text) }
     pub fn note(&self) -> String { fs::read_to_string(self.file("note")).unwrap_or_default() }
 }
@@ -337,6 +347,18 @@ mod tests {
         let t = Temp::new("damaged");
         std::fs::write(t.dir.join("failures"), [0xFF, 0x00, b'x', b'\n']).unwrap();
         assert_eq!(t.load_state().unwrap(), LoadState::default());
+    }
+
+    #[test]
+    fn log_keeps_the_latest_lines_and_stays_small() {
+        let t = Temp::new("log");
+        t.log("first");
+        t.log("second");
+        let text = std::fs::read_to_string(t.dir.join("log.txt")).unwrap();
+        assert!(text.lines().next().unwrap().ends_with(" first") && text.lines().nth(1).unwrap().ends_with(" second"));
+        std::fs::write(t.dir.join("log.txt"), vec![b'x'; 2_000_000]).unwrap();
+        t.log("third");
+        assert!(std::fs::metadata(t.dir.join("log.txt")).unwrap().len() < 100);
     }
 
     #[test]

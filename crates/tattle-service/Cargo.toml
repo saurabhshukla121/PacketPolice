@@ -1,0 +1,16 @@
+[package]
+name = "tattle-service"
+description = "Loads the driver and answers it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# For the live checks only: holds or freezes on two test ports and reports answer times.
+livecheck = []
+
+[dependencies]
+tattle-core = { path = "../tattle-core" }
+tattle-win = { path = "../tattle-win" }
+windows-service = "0.8.1"
