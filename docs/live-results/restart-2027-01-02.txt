@@ -1,0 +1,58 @@
+﻿before, 2027-01-01 21:10:23, Windows started 2026-12-14 04:42:32
+Create C:\Program Files\Tattle, with a state folder only Windows and administrators can open
+Copy tattle-service.exe
+Copy tattle-guard.exe
+Copy the driver, after checking it
+Copying the driver from D:\Projects\Side Projects\Snitch\spike\driver\portmaster-kext_v2-1-2.sys
+The driver matches the published fingerprint and is signed by Microsoft.
+Create the service TattleService (manual start, restarted after 1 second if it crashes)
+Create the service TattleGuard (manual start, restarted after 1 second if it crashes)
+Add the Start menu shortcut "Restore internet (Tattle)"
+Installed. Nothing is running. Start with: & 'C:\Program Files\Tattle\tattle-guard.exe' on
+Service: running
+Guard: running
+Driver: loaded
+Driver on.
+marker 'loaded' present: True
+TattleService :         STATE              : 4  RUNNING
+TattleGuard :         STATE              : 4  RUNNING
+TattleDriver :         STATE              : 4  RUNNING
+
+Name        Length LastWriteTime      
+----        ------ -------------      
+beat            32 01-01-2027 21:10:25
+driver.lock      0 01-01-2027 21:10:25
+loaded           0 01-01-2027 21:10:26
+log.txt         99 01-01-2027 21:10:26
+note            10 01-01-2027 21:10:26
+﻿after, 2027-01-02 00:49:57, Windows started 2027-01-02 00:21:51
+marker 'loaded' present: False
+TattleService :         STATE              : 1  STOPPED
+TattleGuard :         STATE              : 1  STOPPED
+TattleDriver : [SC] EnumQueryServicesStatus:OpenService FAILED 1060:
+
+Name        Length LastWriteTime      
+----        ------ -------------      
+beat            32 01-01-2027 21:10:25
+driver.lock      0 01-01-2027 21:10:25
+log.txt        184 02-01-2027 00:21:31
+note            30 02-01-2027 00:21:31
+--- log
+1798818025.926 guard: watching
+1798818026.807 service: starting
+1798818026.858 service: Driver on.
+1798829490.990 guard: stopped
+1798829491.157 service: Driver off: Tattle is stopped.
+Service: stopped
+Guard: stopped
+Driver: not loaded
+Driver off: Tattle is stopped.
+Switch Tattle off and remove the driver
+Internet restored. Tattle is off.
+Delete the entry TattleService
+Delete the entry TattleGuard
+Delete the entry TattleDriver
+Delete C:\Program Files\Tattle
+Delete the Start menu shortcut
+Delete HKLM\SOFTWARE\Tattle
+Removed. Nothing is left behind.

@@ -55,4 +55,4 @@ Run with the real driver on Windows build 26300, with Cloudflare WARP on. Raw re
 - 95% of answers within 2 ms: **missed in two of three runs** (3.01, 1.71 and 2.21 ms). It is a target, not one of the limits that stop the work, so the recovery check was run anyway, although the plan said to skip it after a failed limit. Cost if wrong: a slightly longer window for the known loss of packets on new UDP connections.
 - The known loss is confirmed: 1 of 6 DNS queries sent at once on a new connection was answered, and 6 of 6 without the driver.
 - The uninstaller left one empty registry key. It now uses `reg.exe`, which removed that key.
-- Still open: a real Windows restart with the driver loaded (Task 8, step 4b).
+- A real Windows restart on 2027-01-02, after about three hours with the driver loaded: the driver was unloaded before Windows went down, the marker was cleared, and nothing was taken for a blue screen. The suspicion from the review did not come true. Not tested: "Shut down" with Fast Startup on, and sleep.
