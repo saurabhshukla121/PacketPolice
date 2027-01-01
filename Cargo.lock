@@ -284,6 +284,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tattle-cli"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "tattle-core",
+ "tattle-win",
+ "windows-service",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "tattle-core"
 version = "0.1.0"
 dependencies = [

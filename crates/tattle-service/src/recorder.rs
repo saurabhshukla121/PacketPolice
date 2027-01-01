@@ -9,6 +9,7 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, Sender, SyncSend
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tattle_core::history::{FILE, TABLES};
 use tattle_core::message::Flow;
 use tattle_core::rule::{Direction, Publisher};
 use tattle_win::data::DataDir;
@@ -24,20 +25,7 @@ const KEEP_ENDED: i64 = 10;
 const KEEP_MINUTES: i64 = 30 * 24 * 60;
 const SIZE_LIMIT: u64 = 500 << 20;
 const FREE_LIMIT: u64 = 500 << 20;
-const FILE: &str = "history.db";
 const DAMAGED: &str = "history-damaged-";
-
-/// Unknown is 0 or '', because SQLite takes every NULL as different in a UNIQUE list.
-/// A publisher is NULL if it was not checked and '' if there is none. Times are seconds since 1970.
-const TABLES: &str = "
-CREATE TABLE IF NOT EXISTS program (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, publisher TEXT, package TEXT);
-CREATE TABLE IF NOT EXISTS peer (id INTEGER PRIMARY KEY, program INTEGER, via INTEGER, service TEXT, server TEXT NOT NULL,
-  port INTEGER, protocol INTEGER, incoming INTEGER, allowed INTEGER, rule INTEGER, review INTEGER,
-  first INTEGER, last INTEGER, count INTEGER,
-  UNIQUE (program, via, service, server, port, protocol, incoming, allowed));
-CREATE TABLE IF NOT EXISTS minute (minute INTEGER, peer INTEGER, opened INTEGER, sent INTEGER, received INTEGER,
-  PRIMARY KEY (minute, peer)) WITHOUT ROWID;
-PRAGMA user_version = 1;";
 
 enum Message { Note(Note), Stop(Sender<()>) }
 

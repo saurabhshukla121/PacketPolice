@@ -9,6 +9,8 @@ $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Re
 $entries  = 'TattleService', 'TattleGuard', 'TattleDriver'
 
 function Test-Entry($name) { Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" }
+# The id of our filters' provider, as in crates/tattle-win/src/wfp.rs.
+function Test-Filters { [bool](& netsh.exe wfp show filters file=- | Select-String '507b7bc8-b3b5-4b36-9ffd-24509c020248' -Quiet) }
 function Test-DriverLoaded { [bool](& sc.exe query TattleDriver | Select-String 'STATE\s+:\s+[2-7]\s') }
 function Invoke-Step($what, [scriptblock]$do) {
     if (-not $PSCmdlet.ShouldProcess($what)) { return }
@@ -42,6 +44,7 @@ Invoke-Step 'Delete HKLM\SOFTWARE\Tattle' { if (Test-Path HKLM:\SOFTWARE\Tattle)
 
 if (-not $WhatIfPreference) {
     $left = @($entries | Where-Object { Test-Entry $_ }) + @($dir, $shortcut, 'HKLM:\SOFTWARE\Tattle' | Where-Object { Test-Path $_ })
+    if (Test-Filters) { $left += 'blocks in Windows, until the PC restarts' }
     if ($left) { Write-Host "Left behind: $($left -join ', ')"; exit 1 }
     Write-Host 'Removed. Nothing is left behind.'
 }

@@ -26,15 +26,17 @@ if (-not $admin -and -not $WhatIfPreference) { throw 'Run this as administrator.
 foreach ($n in 'PortmasterCore', 'PortmasterKext') { if (Test-Entry $n) { throw 'Portmaster is installed. Uninstall it first.' } }
 foreach ($n in 'TattleService', 'TattleGuard', 'TattleDriver') { if (Test-Entry $n) { throw "$n already exists. Run uninstall-dev.ps1 first." } }
 if (Test-Path $dir) { throw "$dir already exists. Run uninstall-dev.ps1 first." }
-$files = @('tattle-service.exe', 'tattle-guard.exe')
+$files = @('tattle-service.exe', 'tattle-guard.exe', 'tattle.exe')
 if ($LiveCheck) { $files += 'tattle-livecheck.exe' }
 foreach ($f in $files) { if (-not (Test-Path (Join-Path $built $f))) { throw "$f is not built. Run: cargo build --release --workspace" } }
 
 try {
-    Invoke-Step "Create $dir, with a state folder only Windows and administrators can open" {
-        New-Item -ItemType Directory "$dir\state" -Force | Out-Null
-        & icacls.exe "$dir\state" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-        if ($LASTEXITCODE) { throw "icacls failed with code $LASTEXITCODE" }
+    Invoke-Step "Create $dir, with the folders state and data that only Windows and administrators can open" {
+        foreach ($f in 'state', 'data') {
+            New-Item -ItemType Directory "$dir\$f" -Force | Out-Null
+            & icacls.exe "$dir\$f" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+            if ($LASTEXITCODE) { throw "icacls failed with code $LASTEXITCODE" }
+        }
     } { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($f in $files) { Invoke-Step "Copy $f" { Copy-Item (Join-Path $built $f) $dir } }
     Invoke-Step 'Copy the driver, after checking it' { & "$PSScriptRoot\fetch-driver.ps1" -To "$dir\driver" }
@@ -59,4 +61,4 @@ try {
     while ($undo.Count) { & $undo.Pop() }
     throw
 }
-if (-not $WhatIfPreference) { Write-Host "Installed. Nothing is running. Start with: & '$dir\tattle-guard.exe' on" }
+if (-not $WhatIfPreference) { Write-Host "Installed. Nothing is running. Start with: & '$dir\tattle-guard.exe' on  Rules and history: & '$dir\tattle.exe'" }

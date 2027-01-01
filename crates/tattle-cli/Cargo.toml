@@ -1,0 +1,21 @@
+[package]
+name = "tattle-cli"
+description = "The command line: rules and history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "tattle"
+path = "src/main.rs"
+
+[dependencies]
+tattle-core = { path = "../tattle-core" }
+tattle-win = { path = "../tattle-win" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+windows-service = "0.8.1"
+
+[dependencies.windows-sys]
+version = "0.101.0"
+features = ["Win32_UI_Shell"]
