@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use tattle_core::watch::{Seen, Watch};
 use tattle_win::clock::{awake, ProcId};
 use tattle_win::host::Host;
-use tattle_win::state::{DriverLock, StateDir};
+use tattle_win::state::{DriverLock, Phase, StateDir};
 use tattle_win::{driver, GUARD};
 use windows_service::{define_windows_service, service_dispatcher};
 use windows_sys::Win32::UI::Shell::IsUserAnAdmin;
@@ -58,14 +58,15 @@ fn service_main(_: Vec<OsString>) {
         let seen = Seen {
             driver_loaded: driver::loaded(),
             service_alive: beat.is_some_and(|b| b.service.alive()),
+            idle: beat.is_some_and(|b| b.phase == Phase::Off),
             seq: beat.map_or(0, |b| b.seq),
         };
         let Some(why) = watch.check(awake(), seen) else { continue };
         windows.state.log(&format!("guard: service {why:?}, stepping in"));
         let outcome = recover(&mut windows, beat.map_or(NOBODY, |b| b.service), why);
         windows.state.log(&format!("guard: {outcome:?}"));
-        // The driver already lets traffic through by now, so there is no hurry to try again.
-        if outcome == Outcome::StillLoaded { pause = Duration::from_secs(10); }
+        // Once traffic flows there is no hurry to try again.
+        if outcome == (Outcome::StillLoaded { traffic_flows: true }) { pause = Duration::from_secs(10); }
         watch = Watch::new(awake());
     }
     windows.state.log("guard: stopped");
@@ -78,22 +79,25 @@ struct Windows {
 }
 
 impl Windows {
-    fn note_problem(&self, what: &str, r: std::io::Result<()>) {
-        if let Err(e) = r { self.state.log(&format!("guard: {what}: {e}")); }
+    /// True if there was none.
+    fn note_problem(&self, what: &str, r: std::io::Result<()>) -> bool {
+        if let Err(e) = &r { self.state.log(&format!("guard: {what}: {e}")); }
+        r.is_ok()
     }
 }
 
 impl Actions for Windows {
     fn owner(&mut self) -> Option<ProcId> { self.state.read_beat().map(|b| b.service).filter(ProcId::alive) }
-    fn shutdown_driver(&mut self) { self.note_problem("shutting the driver down", driver::request_shutdown()) }
-    fn terminate(&mut self, p: ProcId) { self.note_problem("ending the service", p.terminate()) }
+    fn idle(&mut self) -> bool { self.state.read_beat().is_some_and(|b| b.phase == Phase::Off) }
+    fn shutdown_driver(&mut self) -> bool { self.note_problem("shutting the driver down", driver::request_shutdown()) }
+    fn terminate(&mut self, p: ProcId) { self.note_problem("ending the service", p.terminate()); }
     fn lock(&mut self) -> bool {
         self.lock = self.state.lock(Duration::from_secs(8)).unwrap_or_default();
         self.lock.is_some()
     }
     fn release(&mut self) { self.lock = None; }
-    fn unload(&mut self) -> bool { driver::unload() }
-    fn clear_loaded(&mut self) { self.note_problem("clearing the marker", self.state.clear_loaded()) }
-    fn add_failure(&mut self) { self.note_problem("recording the failure", self.state.add_failure(SystemTime::now())) }
+    fn unload(&mut self) -> bool { driver::unload(&|t| self.state.log(&format!("guard: {t}"))) }
+    fn clear_loaded(&mut self) { self.note_problem("clearing the marker", self.state.clear_loaded()); }
+    fn add_failure(&mut self) { self.note_problem("recording the failure", self.state.add_failure(SystemTime::now())); }
     fn set_note(&mut self, text: &str) { let _ = self.state.set_note(text); }
 }

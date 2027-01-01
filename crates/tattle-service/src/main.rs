@@ -46,11 +46,12 @@ fn service_main(_: Vec<OsString>) {
     let mut windows = Windows::new(state.clone(), Arc::new(decide), tell);
     let started = start(&mut windows, SystemTime::now());
     let _ = host.running();
+    // Leaving without saying "stopped" makes Windows restart the service.
+    if started == Started::Busy { std::process::exit(1); }
     loop {
         match next(&messages, &state, &windows) {
             Message::PumpEnded(why) if started == Started::Filtering => {
                 state.log(&format!("service: the driver stopped answering: {why:?}"));
-                // Leaving without saying "stopped" makes Windows restart the service.
                 std::process::exit(failed(&mut windows, SystemTime::now()));
             }
             Message::PumpEnded(_) => {} // an expected end, after a driver that was refused
@@ -77,12 +78,19 @@ fn next(messages: &mpsc::Receiver<Message>, _: &StateDir, _: &Windows) -> Messag
     messages.recv().unwrap_or(Message::Stop)
 }
 
-/// Port 47999 is held forever, port 47998 freezes the service.
+#[cfg(feature = "livecheck")]
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtSuspendProcess(process: *mut std::ffi::c_void) -> i32;
+}
+
+/// Port 47999 is held forever, port 47998 freezes the event loop, port 47997 the whole service.
 #[cfg(feature = "livecheck")]
 fn decide(c: &NewConn) -> Option<Verdict> {
     if c.flow.protocol == 6 && !c.inbound {
         match c.flow.remote.port() {
             47999 => return None,
+            47997 => unsafe { NtSuspendProcess(-1isize as _); }, // -1 is this process
             47998 => loop { std::thread::sleep(Duration::from_secs(3600)) },
             _ => {}
         }

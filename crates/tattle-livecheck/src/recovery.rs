@@ -14,11 +14,13 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 const LIMIT: Duration = Duration::from_secs(10);
 const HELD: u16 = 47999;
 const FREEZE: u16 = 47998;
+const FREEZE_ALL: u16 = 47997;
 
 type Case = (&'static str, fn(&StateDir) -> Res<()>);
-const CASES: [Case; 7] = [
+const CASES: [Case; 8] = [
     ("service killed during a hold", killed),
     ("service frozen", frozen),
+    ("switched off while the whole service is frozen", frozen_switch),
     ("guard killed", guard_killed),
     ("both killed", both_killed),
     ("three failures", three_failures),
@@ -57,6 +59,17 @@ fn frozen(s: &StateDir) -> Res<()> {
     sleep(Duration::from_millis(500)); // let the event arrive
     internet_back(failed_at)?;
     filtering_again(s, old)
+}
+
+fn frozen_switch(s: &StateDir) -> Res<()> {
+    service(s)?;
+    let (_port, _child) = connect_local(FREEZE_ALL)?;
+    sleep(Duration::from_millis(500)); // let the event arrive
+    let asked_at = Instant::now();
+    let switch = std::thread::spawn(|| guard("off"));
+    let back = internet_back(asked_at);
+    switch.join().map_err(|_| "the switch crashed")??;
+    back
 }
 
 fn guard_killed(s: &StateDir) -> Res<()> {

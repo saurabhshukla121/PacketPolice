@@ -19,7 +19,7 @@ use tattle_win::INSTALL_DIR;
 
 const LOCK_WAIT: Duration = Duration::from_secs(8);
 const EVENT_STUCK: Duration = Duration::from_secs(2);
-const LOADING_STUCK: Duration = Duration::from_secs(5);
+const LOADING_STUCK: Duration = Duration::from_secs(3);
 
 /// No beat while something is stuck, so that the guard steps in.
 fn may_beat(event_waiting: Duration, phase: Phase, in_phase: Duration) -> bool {
@@ -87,6 +87,9 @@ impl Platform for Windows {
     }
     fn release(&mut self) { self.lock = None; }
     fn loaded(&mut self) -> bool { driver::loaded() }
+    fn shutdown_driver(&mut self) {
+        if let Err(e) = driver::request_shutdown() { self.state.log(&format!("service: shutting the driver down: {e}")); }
+    }
 
     fn unload(&mut self) -> bool {
         if let Some(r) = self.running.take() {
@@ -99,7 +102,7 @@ impl Platform for Windows {
             }
             // Our handle closes here. Windows cannot unload the driver while it is open.
         }
-        driver::unload()
+        driver::unload(&|t| self.state.log(&format!("service: {t}")))
     }
 
     fn load_state(&mut self) -> io::Result<LoadState> { self.state.load_state() }
@@ -110,7 +113,8 @@ impl Platform for Windows {
     fn beat(&mut self, phase: Phase) { self.heart.enter(phase) }
 
     fn load(&mut self) -> Result<(), LoadError> {
-        let device = driver::load(&Path::new(INSTALL_DIR).join("driver").join(driver::FILE_NAME))?;
+        let device = driver::load(&Path::new(INSTALL_DIR).join("driver").join(driver::FILE_NAME),
+            &|t| self.state.log(&format!("service: {t}")))?;
         self.running = Some(Running { device: Arc::new(device), stop: Arc::default(), threads: vec![] });
         Ok(())
     }
@@ -163,8 +167,8 @@ mod tests {
         assert!(may_beat(s(0), Phase::Running, s(3600)));
         assert!(may_beat(s(2), Phase::Running, s(3600)));
         assert!(!may_beat(s(3), Phase::Running, s(3600)));
-        assert!(may_beat(s(0), Phase::Loading, s(4)));
-        assert!(!may_beat(s(0), Phase::Loading, s(5)));
+        assert!(may_beat(s(0), Phase::Loading, s(2)));
+        assert!(!may_beat(s(0), Phase::Loading, s(3)), "with 5 s of silence this must stay under 10 s");
         assert!(may_beat(s(0), Phase::Off, s(3600)));
     }
 }

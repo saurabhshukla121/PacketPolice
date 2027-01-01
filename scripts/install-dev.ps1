@@ -31,7 +31,11 @@ if ($LiveCheck) { $files += 'tattle-livecheck.exe' }
 foreach ($f in $files) { if (-not (Test-Path (Join-Path $built $f))) { throw "$f is not built. Run: cargo build --release --workspace" } }
 
 try {
-    Invoke-Step "Create $dir" { New-Item -ItemType Directory "$dir\state" -Force | Out-Null } { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    Invoke-Step "Create $dir, with a state folder only Windows and administrators can open" {
+        New-Item -ItemType Directory "$dir\state" -Force | Out-Null
+        & icacls.exe "$dir\state" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+        if ($LASTEXITCODE) { throw "icacls failed with code $LASTEXITCODE" }
+    } { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($f in $files) { Invoke-Step "Copy $f" { Copy-Item (Join-Path $built $f) $dir } }
     Invoke-Step 'Copy the driver, after checking it' { & "$PSScriptRoot\fetch-driver.ps1" -To "$dir\driver" }
     foreach ($n in $services.Keys) {

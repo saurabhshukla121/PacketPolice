@@ -8,8 +8,11 @@ function Invoke-LiveCheck([ValidateSet('speed', 'recovery')][string]$Check) {
     if (-not $admin) { throw 'Run this as administrator.' }
     if (-not (Test-Path $tool)) { throw 'Not installed for live checks. Run: install-dev.ps1 -LiveCheck' }
 
-    $out = New-Object System.Collections.Generic.List[string]
-    function Add-Line($t) { $out.Add([string]$t); Write-Host $t }
+    $folder = Join-Path $PSScriptRoot '..\docs\live-results'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $result = Join-Path $folder "$Check-$(Get-Date -Format 'yyyy-MM-dd-HHmmss').txt"
+    # Line by line, so that a crash of Windows leaves the lines before it.
+    function Add-Line($t) { Add-Content $result ([string]$t) -Encoding UTF8; Write-Host $t }
     function Get-Dumps { @(Get-ChildItem "$env:windir\Minidump" -Filter *.dmp -ErrorAction SilentlyContinue).Count }
     function Get-Warp { "service $((Get-Service CloudflareWARP -ErrorAction SilentlyContinue).Status), adapter $((Get-NetAdapter -Name CloudflareWARP -ErrorAction SilentlyContinue).Status)" }
 
@@ -33,9 +36,6 @@ function Invoke-LiveCheck([ValidateSet('speed', 'recovery')][string]$Check) {
         if (-not $loaded) { Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue }
         Add-Line '--- log'
         Get-Content "$dir\state\log.txt" -Tail 80 -ErrorAction SilentlyContinue | ForEach-Object { Add-Line $_ }
-        $folder = Join-Path $PSScriptRoot '..\docs\live-results'
-        New-Item -ItemType Directory -Force $folder | Out-Null
-        $out | Set-Content (Join-Path $folder "$Check-$(Get-Date -Format yyyy-MM-dd).txt") -Encoding UTF8
     }
     exit $code
 }

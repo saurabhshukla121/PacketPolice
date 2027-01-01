@@ -9,6 +9,8 @@ pub const SILENCE: Duration = Duration::from_secs(5);
 pub struct Seen {
     pub driver_loaded: bool,
     pub service_alive: bool,
+    /// The service says it works without the driver.
+    pub idle: bool,
     /// Goes up with every heartbeat.
     pub seq: u64,
 }
@@ -17,17 +19,20 @@ pub struct Seen {
 pub enum Reason {
     Died,
     Hung,
+    /// The service is healthy but does not look after the loaded driver.
+    Unattended,
 }
 
 #[derive(Debug)]
 pub struct Watch {
     seq: Option<u64>,
     changed: Duration,
+    idle_since: Option<Duration>,
 }
 
 impl Watch {
     pub fn new(now: Duration) -> Self {
-        Self { seq: None, changed: now }
+        Self { seq: None, changed: now, idle_since: None }
     }
 
     pub fn check(&mut self, now: Duration, seen: Seen) -> Option<Reason> {
@@ -39,9 +44,11 @@ impl Watch {
             return Some(Reason::Died);
         }
         if self.seq != Some(seen.seq) {
-            *self = Self { seq: Some(seen.seq), changed: now };
+            (self.seq, self.changed) = (Some(seen.seq), now);
         }
-        (now.saturating_sub(self.changed) >= SILENCE).then_some(Reason::Hung)
+        self.idle_since = if seen.idle { self.idle_since.or(Some(now)) } else { None };
+        if now.saturating_sub(self.changed) >= SILENCE { return Some(Reason::Hung); }
+        self.idle_since.filter(|&since| now.saturating_sub(since) >= SILENCE).map(|_| Reason::Unattended)
     }
 }
 
@@ -50,7 +57,7 @@ mod tests {
     use super::*;
 
     fn at(s: f64) -> Duration { Duration::from_secs_f64(s) }
-    fn beating(seq: u64) -> Seen { Seen { driver_loaded: true, service_alive: true, seq } }
+    fn beating(seq: u64) -> Seen { Seen { driver_loaded: true, service_alive: true, idle: false, seq } }
 
     #[test]
     fn dead_service_is_reported_at_once() {
@@ -78,7 +85,7 @@ mod tests {
     #[test]
     fn nothing_to_do_without_the_driver() {
         let mut w = Watch::new(at(0.0));
-        let seen = Seen { driver_loaded: false, service_alive: false, seq: 0 };
+        let seen = Seen { driver_loaded: false, service_alive: false, ..beating(0) };
         assert_eq!(w.check(at(60.0), seen), None);
     }
 
@@ -86,8 +93,19 @@ mod tests {
     fn time_without_the_driver_does_not_count_as_silence() {
         let mut w = Watch::new(at(0.0));
         w.check(at(0.0), beating(1));
-        w.check(at(60.0), Seen { driver_loaded: false, service_alive: true, seq: 1 });
+        w.check(at(60.0), Seen { driver_loaded: false, ..beating(1) });
         assert_eq!(w.check(at(60.25), beating(1)), None);
+    }
+
+    #[test]
+    fn healthy_service_that_ignores_a_loaded_driver_is_reported() {
+        let mut w = Watch::new(at(0.0));
+        let idle = |seq| Seen { idle: true, ..beating(seq) };
+        assert_eq!(w.check(at(0.0), idle(1)), None, "it may be about to remove the driver");
+        assert_eq!(w.check(at(4.9), idle(5)), None);
+        assert_eq!(w.check(at(5.0), idle(6)), Some(Reason::Unattended));
+        assert_eq!(w.check(at(6.0), beating(7)), None);
+        assert_eq!(w.check(at(7.0), idle(8)), None, "the count starts again");
     }
 
     #[test]

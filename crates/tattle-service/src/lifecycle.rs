@@ -12,6 +12,8 @@ pub trait Platform {
     fn lock(&mut self) -> bool;
     fn release(&mut self);
     fn loaded(&mut self) -> bool;
+    /// Lets all traffic through. Does nothing if no driver is loaded.
+    fn shutdown_driver(&mut self);
     fn unload(&mut self) -> bool;
     fn load_state(&mut self) -> io::Result<LoadState>;
     fn mark_loaded(&mut self) -> io::Result<()>;
@@ -29,13 +31,18 @@ pub enum Started {
     Filtering,
     /// Running without the driver, so traffic flows. Carries the reason shown by `status`.
     Idle(String),
+    /// Someone else has the driver. The service must be started again.
+    Busy,
 }
 
 const STUCK: &str = "Driver could not be removed. Restart the PC.";
 
 pub fn start(p: &mut dyn Platform, now: SystemTime) -> Started {
     if !p.lock() {
-        return idle(p, "Driver off: another part of Tattle is still using it.".into());
+        // Whoever has it may be stuck, and then nobody answers the driver.
+        p.shutdown_driver();
+        p.set_note("Driver off: another part of Tattle is still using it. Trying again.");
+        return Started::Busy;
     }
     let result = match bring_up(p, now) {
         Ok(()) => {
@@ -147,6 +154,7 @@ mod tests {
         fn release(&mut self) { self.did("release") }
         fn loaded(&mut self) -> bool { self.leftover }
         fn unload(&mut self) -> bool { self.did("unload"); self.unloads }
+        fn shutdown_driver(&mut self) { self.did("shutdown") }
         fn load_state(&mut self) -> io::Result<LoadState> { Ok(self.state.clone()) }
         fn mark_loaded(&mut self) -> io::Result<()> { self.did("mark"); Ok(()) }
         fn clear_loaded(&mut self) { self.did("clear") }
@@ -183,10 +191,11 @@ mod tests {
     }
 
     #[test]
-    fn busy_lock_means_idle() {
-        let mut p = Fake { locks: false, ..Default::default() };
-        assert!(matches!(start(&mut p, NOW), Started::Idle(_)));
-        assert_eq!(p.calls, ["lock"]);
+    fn busy_lock_restores_traffic_and_asks_for_another_try() {
+        let mut p = Fake { locks: false, leftover: true, ..Default::default() };
+        assert_eq!(start(&mut p, NOW), Started::Busy);
+        assert_eq!(p.calls, ["lock", "shutdown"]);
+        assert_eq!(p.note, "Driver off: another part of Tattle is still using it. Trying again.");
     }
 
     #[test]

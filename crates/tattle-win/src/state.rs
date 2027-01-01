@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What the two services share: heartbeat, driver lock, loaded marker, failures and a status note.
-//! The folder is writable by administrators only, so nothing else can steer the services.
+//! The installer closes the folder to everyone but Windows and administrators. Even reading must be
+//! refused: an open file is enough to block the lock or keep a marker from being deleted.
 use crate::clock::ProcId;
 use crate::{wide, INSTALL_DIR};
 use std::fs::{self, File, OpenOptions};

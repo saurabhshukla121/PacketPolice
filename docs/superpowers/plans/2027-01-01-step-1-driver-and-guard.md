@@ -436,6 +436,7 @@ Call `tattle-guard on` between cases so that earlier failures do not add up.
 - [ ] **Step 2:** The user approves the admin prompt for `install-dev.ps1 -LiveCheck`, then `live-a-speed.ps1`.
 - [ ] **Step 3:** Read the result before going on. If a limit failed, skip Step 4 and continue with Step 5.
 - [ ] **Step 4:** Run `live-b-recovery.ps1`.
+- [ ] **Step 4b:** With the user's separate OK, restart Windows once while the driver is loaded. Before running `tattle-guard on`, check that `state\loaded` is gone and read `state\log.txt`. If unloading failed with error 1115, clear the marker during shutdown once the driver has accepted the shutdown request.
 - [ ] **Step 5:** Run `uninstall-dev.ps1`. Check separately that both services, `TattleDriver` and the folder are gone, and that the internet and WARP work.
 - [ ] **Step 6:** Commit the two result files: `record step 1 live checks`
 - [ ] **Step 7:** Report to the user.
