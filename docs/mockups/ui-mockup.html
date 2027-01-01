@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Firewall UI mockup</title>
+<style>
+/* Principle: chrome is neutral. Colour only ever means something:
+   allow, deny, undecided, sent, received. */
+:root{
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --display:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+}
+[data-theme=dark]{color-scheme:dark;
+  --desk:#3a4150;--mica:#22252c;--surface:#1f2126;--raise:#2b2e36;--hover:#30343d;--sel:#3a3f4b;
+  --line:#363a44;--ink:#f2f3f6;--ink2:#b9bec9;--ink3:#8f96a5;
+  --allow:#4fb783;--deny:#ee6a6e;--ask:#e3a93c;--sent:#E0679A;--recv:#3F8FE0;
+  --on:#14161a;--land:#4b5261;--shadow:0 24px 70px #0009;
+}
+[data-theme=light]{
+  --desk:#b9c3d2;--mica:#eceff4;--surface:#ffffff;--raise:#f4f6f9;--hover:#edf0f5;--sel:#dfe5ee;
+  --line:#dce0e8;--ink:#1a1d23;--ink2:#4b5260;--ink3:#697180;
+  --allow:#1d7f51;--deny:#c2343a;--ask:#946200;--sent:#D4457F;--recv:#2472C8;
+  --on:#ffffff;--land:#b8c0ce;--shadow:0 24px 60px #2b3a5540;
+}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:var(--desk);color:var(--ink);font:13px/1.4 var(--font);overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* mockup switcher, not part of the app */
+.switch{display:flex;gap:6px;align-items:center;justify-content:center;padding:8px;flex-wrap:wrap}
+.switch button{padding:5px 12px;border-radius:6px;background:var(--mica)}
+.switch button[aria-pressed=true]{background:var(--ink);color:var(--on)}
+.switch span{color:var(--ink);margin-right:6px}
+
+.win{position:relative;flex:1;min-height:0;margin:0 14px 14px;border-radius:9px;background:var(--mica);box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.title{display:flex;align-items:center;height:40px;flex:none}
+.title .name{padding:0 14px;font-weight:600}
+.nav{display:flex;height:100%}
+.nav button{padding:0 14px;color:var(--ink2);border-bottom:2px solid transparent}
+.nav button[aria-current=page]{color:var(--ink);border-color:var(--ink);font-weight:600}
+.caps{margin-left:auto;display:flex;height:100%}
+.caps i{width:46px;display:grid;place-items:center;color:var(--ink2)}
+.bar{display:flex;gap:8px;align-items:center;padding:6px 12px 10px;flex:none}
+.search{flex:1;max-width:340px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:5px;padding:0 9px;height:32px;color:var(--ink3)}
+.search input{border:0;background:none;outline:0;flex:1;min-width:0;color:var(--ink)}
+.btn{height:32px;padding:0 11px;border-radius:5px;border:1px solid var(--line);background:var(--raise);display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn[aria-pressed=true]{background:var(--sel)}
+.sp{flex:1}
+.mode{font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+
+.view{flex:1;min-height:0;display:none}
+.view.on{display:flex;flex-direction:column}
+.split{flex:1;min-height:0;display:flex;background:var(--surface);border-top:1px solid var(--line)}
+.list{flex:1.25;min-width:330px;overflow:auto;border-right:1px solid var(--line)}
+.map{flex:1;min-width:240px;position:relative;overflow:hidden;background:var(--mica)}
+.map svg{width:100%;height:100%;display:block}
+.insp{width:264px;flex:none;border-left:1px solid var(--line);overflow:auto;padding:16px}
+.hide{display:none!important}
+
+.row{display:flex;align-items:center;gap:8px;height:34px;padding-right:10px;width:100%;text-align:left;cursor:default;position:relative}
+.row:hover{background:var(--hover)}
+.row.sel{background:var(--sel)}
+.row .tw{width:18px;height:24px;display:grid;place-items:center;color:var(--ink3);flex:none;padding:0}
+.row .tw svg{transition:transform .12s;width:12px;height:12px}
+.row .tw[aria-expanded=true] svg{transform:rotate(90deg)}
+.app{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#fff;flex:none}
+.nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nm small{color:var(--ink3);font-size:12px;margin-left:6px}
+.denied .nm{color:var(--ink3);text-decoration:line-through;text-decoration-color:var(--deny)}
+.denied .nm small{text-decoration:none}
+.held{box-shadow:inset 3px 0 var(--ask)}
+.meter{width:66px;height:18px;flex:none;display:flex;align-items:center;gap:2px}
+.meter b{height:6px;min-width:2px}
+.meter .s{background:var(--sent);border-radius:3px 0 0 3px}.meter .r{background:var(--recv);border-radius:0 3px 3px 0}
+.amt{width:58px;text-align:right;color:var(--ink2);font-variant-numeric:tabular-nums;flex:none}
+
+/* two-sided gate: the signature control */
+.gate{display:flex;flex:none;height:22px;border-radius:11px;background:var(--raise);border:1px solid var(--line);overflow:hidden}
+.gate button{width:25px;display:grid;place-items:center;color:var(--ink3);padding:0}
+.gate svg{width:12px;height:12px;stroke-width:2.2}
+.gate button:hover{background:var(--sel);color:var(--ink)}
+.gate .ok.on{background:var(--allow);color:var(--on)}
+.gate .no.on{background:var(--deny);color:var(--on)}
+.gate .soft{color:var(--allow)}.gate .soft.no{color:var(--deny)}
+.gate.ask{border-color:var(--ask);color:var(--ask)}.gate.ask button{color:var(--ask)}
+
+.insp h2{font:600 17px/1.25 var(--display);margin:0 0 2px}
+.insp p{margin:0 0 12px;color:var(--ink2)}
+.insp h3{font-size:13px;font-weight:600;margin:18px 0 6px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}
+.kv dt{color:var(--ink3)}.kv dd{margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rule{display:flex;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.rule .dot{margin-top:5px}
+
+.chart{height:150px;flex:none;background:var(--surface);border-top:1px solid var(--line);padding:8px 12px 6px;display:flex;flex-direction:column;position:relative}
+.ch{display:flex;gap:14px;align-items:center;color:var(--ink2)}
+.ch strong{color:var(--ink)}
+.key{display:inline-flex;align-items:center;gap:6px}
+.key b{width:10px;height:10px;border-radius:2px}
+.ch button{padding:3px 8px;border-radius:4px}.ch button:hover{background:var(--hover)}.ch button[aria-pressed=true]{background:var(--sel);color:var(--ink)}
+#plot{flex:1;min-height:0;width:100%;cursor:crosshair;touch-action:none}
+#plot text{fill:var(--ink3);font-size:11px}
+.tip{position:absolute;pointer-events:none;background:var(--raise);border:1px solid var(--line);border-radius:5px;padding:6px 9px;box-shadow:0 6px 18px #0004;white-space:nowrap;z-index:3}
+#tbl{overflow:auto;flex:1}#tbl table{border-collapse:collapse}#tbl td,#tbl th{padding:2px 18px 2px 0;text-align:right;font-variant-numeric:tabular-nums}
+
+/* rules */
+.side{width:210px;flex:none;border-right:1px solid var(--line);padding:10px 8px;overflow:auto;background:var(--mica)}
+.side h3{font-size:12px;font-weight:600;color:var(--ink3);margin:14px 8px 4px}
+.side button{display:flex;width:100%;gap:8px;align-items:center;padding:6px 8px;border-radius:5px;text-align:left}
+.side button:hover{background:var(--hover)}.side button[aria-current=true]{background:var(--sel);font-weight:600}
+.side em{margin-left:auto;font-style:normal;color:var(--ink3);font-weight:400}
+.rules{flex:1;overflow:auto}
+.rules table{width:100%;border-collapse:collapse;white-space:nowrap}
+.rules th{position:sticky;top:0;background:var(--surface);text-align:left;font-weight:600;color:var(--ink2);padding:9px 12px;border-bottom:1px solid var(--line)}
+.rules td{padding:8px 12px;border-bottom:1px solid var(--line)}
+.rules tr:hover td{background:var(--hover)}.rules tr.sel td{background:var(--sel)}
+.act{display:inline-flex;gap:7px;align-items:center;font-weight:600}
+.mut{color:var(--ink3)}
+
+/* alert */
+.scrim{position:absolute;inset:0;background:#0006;display:none;place-items:center;z-index:5}
+.scrim.on{display:grid}
+.alert{width:min(452px,94vw);background:var(--mica);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);overflow:hidden}
+.alert .top{padding:18px 20px 14px;display:flex;gap:14px}
+.alert .top .app{width:44px;height:44px;border-radius:9px;font-size:22px}
+.alert h2{font:600 19px/1.25 var(--display);margin:0 0 4px;text-wrap:balance}
+.alert .top p{margin:0;color:var(--ink2)}
+.icon{width:30px;height:30px;border-radius:5px;display:grid;place-items:center;color:var(--ink2);margin:-6px -8px 0 auto;flex:none}.icon:hover{background:var(--hover)}
+.warn{margin:0 20px 12px;padding:9px 11px;border-radius:6px;border:1px solid var(--ask);display:flex;gap:9px}
+.warn svg{color:var(--ask);margin-top:1px}
+.opts{background:var(--surface);border-block:1px solid var(--line);padding:12px 20px 14px}
+fieldset{border:0;margin:0 0 12px;padding:0}legend{padding:0 0 5px;color:var(--ink2)}
+.rad{display:flex;align-items:center;gap:9px;padding:5px 0}
+.rad input{accent-color:var(--ink);margin:0;width:15px;height:15px}
+.seg{display:flex;background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:2px}
+.seg button{flex:1;padding:5px 4px;border-radius:4px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--sel);font-weight:600}
+.more{color:var(--ink2);display:flex;gap:6px;align-items:center;padding:2px 0}
+.more[aria-expanded=true] svg{transform:rotate(90deg)}
+.det{padding-top:8px}
+.foot{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 20px}
+.big{height:38px;border-radius:6px;font-weight:600;border:1px solid var(--line);background:var(--raise);display:flex;align-items:center;justify-content:center;gap:8px}
+.big:hover{background:var(--hover)}
+.big.a svg{color:var(--allow)}.big.d svg{color:var(--deny)}
+.hint{grid-column:1/-1;text-align:center;color:var(--ink3);font-size:12px}
+.mini{position:absolute;right:18px;bottom:18px;z-index:6;display:none;align-items:center;gap:10px;background:var(--mica);border:1px solid var(--ask);border-radius:8px;padding:10px 14px;box-shadow:var(--shadow)}
+.mini.on{display:flex}
+
+/* tray */
+.tray{position:absolute;right:16px;bottom:16px;width:330px;max-width:94vw;background:var(--mica);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);z-index:5;display:none;overflow:hidden}
+.tray.on{display:block}
+.tray section{padding:13px 16px;border-top:1px solid var(--line)}.tray section:first-child{border:0}
+.tray h3{margin:0 0 7px;font-size:13px;font-weight:600}
+.speed{display:flex;gap:26px}.speed div{display:grid}.speed b{font:600 19px var(--display);font-variant-numeric:tabular-nums}
+.ln{display:flex;align-items:center;gap:9px;padding:4px 0}.ln .nm{flex:1}
+.ln button{padding:3px 9px;border-radius:4px;border:1px solid var(--line)}.ln button:hover{background:var(--hover)}
+@media(max-width:1040px){.map{display:none}}
+@media(max-width:720px){.insp,.side{display:none}.list{min-width:0}.meter{display:none}.win{margin:0 6px 6px}.bar{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="switch" role="toolbar" aria-label="Mockup screens">
+  <span>Mockup:</span>
+  <button data-s="monitor">Network monitor</button><button data-s="alert">Connection alert</button><button data-s="rules">Rules</button><button data-s="tray">Tray panel</button><button id="theme">Switch to light</button>
+</div>
+
+<div class="win">
+  <div class="title">
+    <div class="name">Tattle</div>
+    <nav class="nav"><button data-v="monitor">Monitor</button><button data-v="rules">Rules</button></nav>
+    <div class="caps" aria-hidden="true"><i><svg class="i"><path d="M3 8h10"/></svg></i><i><svg class="i"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg></i><i><svg class="i"><path d="m4 4 8 8m0-8-8 8"/></svg></i></div>
+  </div>
+
+  <div class="view" id="v-monitor">
+    <div class="bar">
+      <label class="search"><svg class="i"><circle cx="7" cy="7" r="4"/><path d="m10 10 3.5 3.5"/></svg><input id="q" placeholder="Search apps, domains, addresses" aria-label="Search connections"></label>
+      <button class="btn" id="f-ask" aria-pressed="false"><span class="dot" style="background:var(--ask)"></span>Undecided</button>
+      <button class="btn" id="f-deny" aria-pressed="false"><span class="dot" style="background:var(--deny)"></span>Denied</button>
+      <span class="sp"></span>
+      <button class="btn mode" id="mode" title="Click to change what happens to connections without a rule">Ask me</button>
+      <button class="btn" id="t-map" aria-pressed="true">Map</button><button class="btn" id="t-insp" aria-pressed="true">Inspector</button>
+    </div>
+    <div class="split">
+      <div class="list" id="list"></div>
+      <div class="map" id="map"></div>
+      <aside class="insp" id="insp"></aside>
+    </div>
+    <div class="chart">
+      <div class="ch"><strong id="range">Last 10 minutes</strong><span class="key"><b style="background:var(--recv)"></b>Received</span><span class="key"><b style="background:var(--sent)"></b>Sent</span><span class="sp"></span><button id="clr" class="hide">Clear selection</button><button id="astable" aria-pressed="false">Table</button></div>
+      <svg id="plot" role="img" aria-label="Traffic over the last ten minutes"></svg>
+      <div id="tbl" class="hide"></div><div class="tip hide" id="tip"></div>
+    </div>
+  </div>
+
+  <div class="view" id="v-rules">
+    <div class="bar">
+      <label class="search"><svg class="i"><circle cx="7" cy="7" r="4"/><path d="m10 10 3.5 3.5"/></svg><input id="rq" placeholder="Search rules" aria-label="Search rules"></label>
+      <button class="btn">Sort: order of precedence</button><span class="sp"></span><button class="btn"><svg class="i"><path d="M8 3v10M3 8h10"/></svg>New rule</button>
+    </div>
+    <div class="split"><div class="side" id="side"></div><div class="rules" id="rules"></div><aside class="insp" id="rinsp"></aside></div>
+  </div>
+
+  <div class="scrim" id="scrim"><div class="alert" role="dialog" aria-modal="true" aria-labelledby="at">
+    <div class="top"><div class="app" style="background:#7a6a58">?</div><div><h2 id="at">updater.exe wants to connect to cdn.fastpkg.net</h2><p>Started by Notepad++. Port 443, encrypted web (TCP).</p></div><button class="icon" id="amin" aria-label="Minimize and decide later"><svg class="i"><path d="M3 11h10"/></svg></button></div>
+    <div class="warn"><svg class="i"><path d="M8 2.5 14 13H2zM8 6.5v3M8 11.4v.1"/></svg><div>This program isn't signed, so its publisher can't be verified.</div></div>
+    <div class="opts">
+      <fieldset><legend>Apply to</legend>
+        <label class="rad"><input type="radio" name="sc" checked> fastpkg.net and its subdomains</label>
+        <label class="rad"><input type="radio" name="sc"> Only cdn.fastpkg.net</label>
+        <label class="rad"><input type="radio" name="sc"> Any connection this app makes</label></fieldset>
+      <fieldset><legend>Remember for</legend><div class="seg" id="seg"><button>Once</button><button>1 hour</button><button>Until app quits</button><button>Until restart</button><button aria-pressed="true">Forever</button></div></fieldset>
+      <button class="more" id="more" aria-expanded="false"><svg class="i"><path d="m6 4 4 4-4 4"/></svg>Technical details</button>
+      <dl class="kv det hide" id="det"><dt>Program</dt><dd>C:\Users\you\AppData\Local\Temp\updater.exe</dd><dt>Started by</dt><dd>C:\Program Files\Notepad++\notepad++.exe</dd><dt>Process ID</dt><dd>18244</dd><dt>Address</dt><dd>203.0.113.48</dd><dt>Signature</dt><dd>None</dd><dt>Name found by</dt><dd>DNS lookup, 40 ms earlier</dd></dl>
+    </div>
+    <div class="foot"><button class="big d" data-ans="Deny"><svg class="i"><path d="m4 4 8 8m0-8-8 8"/></svg>Deny</button><button class="big a" data-ans="Allow"><svg class="i"><path d="m3 8.5 3.5 3.5L13 4.5"/></svg>Allow</button><div class="hint">The connection is paused. Enter allows, Esc denies.</div></div>
+  </div></div>
+  <button class="mini" id="mini"><span class="dot" style="background:var(--ask)"></span><span>1 connection is waiting for you</span></button>
+
+  <div class="tray" id="tray">
+    <section><div class="speed"><div><b>4.2 MB/s</b><span class="key"><b style="background:var(--recv);width:10px;height:10px"></b>Receiving</span></div><div><b>310 KB/s</b><span class="key"><b style="background:var(--sent);width:10px;height:10px"></b>Sending</span></div></div></section>
+    <section><h3>New connections</h3><div class="seg" id="tmode"><button aria-pressed="true">Ask me</button><button>Allow quietly</button><button>Deny quietly</button></div></section>
+    <section><h3>Profile</h3><div class="seg" id="tprof"><button>None</button><button aria-pressed="true">Home</button><button>Public Wi-Fi</button></div></section>
+    <section><h3>Recently denied</h3><div class="ln"><span class="app" style="background:#2c6e63">E</span><span class="nm">Edge <small>vortex.data.microsoft.com</small></span><button>Allow</button></div><div class="ln"><span class="app" style="background:#4a55b8">D</span><span class="nm">Discord <small>sentry.io</small></span><button>Allow</button></div></section>
+    <section><div class="ln" style="padding:0"><span class="nm" style="white-space:normal">Game mode<br><span class="mut">Unloads the driver. Permanent blocks stay on.</span></span><button>Turn on</button></div></section>
+  </div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const ic={ok:'<svg class="i"><path d="m3 8.5 3.5 3.5L13 4.5"/></svg>',no:'<svg class="i"><path d="m4 4 8 8m0-8-8 8"/></svg>',tw:'<svg class="i"><path d="m6 4 4 4-4 4"/></svg>'};
+// state: allow | deny | ask | null (inherits from parent). place = [name, lon, lat]. Illustrative data.
+const P={dub:['Dublin, Ireland',-6.3,53.3],ash:['Ashburn, United States',-77.5,39],sto:['Stockholm, Sweden',18,59.3],fra:['Frankfurt, Germany',8.7,50.1],mum:['Mumbai, India',72.9,19],sin:['Singapore',103.8,1.35],sjc:['San Jose, United States',-121.9,37.3],tok:['Tokyo, Japan',139.7,35.7]};
+const T=[
+ {n:'updater.exe',sub:'via Notepad++',c:'#7a6a58',l:'?',st:'ask',held:1,sig:'Not signed',path:'C:\\Users\\you\\AppData\\Local\\Temp\\updater.exe',k:[{n:'fastpkg.net',s:0,r:0,st:'ask',p:'fra',held:1}]},
+ {n:'Microsoft Edge',c:'#2c6e63',l:'E',st:'allow',sig:'Microsoft Corporation',path:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',k:[{n:'github.com',s:2.1,r:48,p:'mum'},{n:'youtube.com',s:3.4,r:412,p:'mum'},{n:'data.microsoft.com',s:0,r:0,st:'deny',p:'dub'}]},
+ {n:'Spotify',c:'#3b7d3f',l:'S',st:'allow',sig:'Spotify AB',path:'C:\\Users\\you\\AppData\\Roaming\\Spotify\\Spotify.exe',k:[{n:'spotify.com',s:1.2,r:22,p:'sto'},{n:'scdn.co',s:.8,r:96,p:'sin'},{n:'doubleclick.net',s:0,r:0,st:'deny',p:'sjc'}]},
+ {n:'Steam',c:'#33567a',l:'S',st:'ask',sig:'Valve Corp.',path:'C:\\Program Files (x86)\\Steam\\steam.exe',k:[{n:'steamcontent.com',s:5.2,r:830,st:'ask',p:'sin'},{n:'steampowered.com',s:.4,r:3.1,st:'ask',p:'ash'}]},
+ {n:'Discord',c:'#4a55b8',l:'D',st:'allow',sig:'Discord Inc.',path:'C:\\Users\\you\\AppData\\Local\\Discord\\Discord.exe',k:[{n:'discord.gg',s:6.3,r:14,p:'mum'},{n:'sentry.io',s:0,r:0,st:'deny',p:'ash'}]},
+ {n:'Git',sub:'via Visual Studio Code',c:'#9a4a33',l:'G',st:'ask',sig:'Johannes Schindelin',path:'C:\\Program Files\\Git\\mingw64\\bin\\git-remote-https.exe',k:[{n:'github.com',s:1.1,r:9.6,st:'ask',p:'mum'}]},
+ {n:'Windows Update',sub:'service',c:'#3a6ea5',l:'W',st:'allow',sig:'Microsoft Windows',path:'C:\\Windows\\System32\\svchost.exe (wuauserv)',k:[{n:'windowsupdate.com',s:.9,r:61,p:'sin'},{n:'update.microsoft.com',s:.3,r:1.2,p:'dub'}]},
+ {n:'Time sync',sub:'service',c:'#6b7280',l:'T',st:'allow',sig:'Microsoft Windows',path:'C:\\Windows\\System32\\svchost.exe (W32Time)',k:[{n:'time.windows.com',s:.1,r:.1,p:'tok'}]}];
+T.forEach((a,i)=>{a.id='a'+i;a.open=i<3;a.s=a.k.reduce((x,k)=>x+k.s,0);a.r=a.k.reduce((x,k)=>x+k.r,0);a.k.forEach((k,j)=>{k.id=a.id+'-'+j;k.a=a})});
+let sel=null,only=null,pick=null;
+const eff=x=>x.st||(x.a?x.a.st:'ask'),fmt=m=>m>=1000?(m/1000).toFixed(1)+' GB':m>=1?(m<10?m.toFixed(1):Math.round(m))+' MB':m>0?Math.round(m*1000)+' KB':'0';
+const all=()=>T.flatMap(a=>a.k);
+function setRule(x,v){const same=x.st===v;x.st=same?(x.a?null:'ask'):v;if(!x.a){x.k.forEach(k=>{k.held=0;if(k.st==='ask'&&!same)k.st=null});}x.held=0;if(x.a&&!x.a.k.some(k=>k.held))x.a.held=0;draw()}
+function gate(x){const e=eff(x),own=!!x.st,g=document.createElement('span');g.className='gate'+(e==='ask'?' ask':'');
+ [['ok','allow','Allow'],['no','deny','Deny']].forEach(([c,v,t])=>{const b=document.createElement('button');b.className=c+(e===v?(own?' on':' soft'):'');b.innerHTML=ic[c];b.title=b.ariaLabel=`${t} ${x.n}`+(e===v?(own?' (rule exists)':' (from the app rule)'):'');b.onclick=ev=>{ev.stopPropagation();setRule(x,v)};g.append(b)});return g}
+function row(x,d){const r=document.createElement('div'),e=eff(x);r.className='row'+(sel===x?' sel':'')+(e==='deny'?' denied':'')+(x.held?' held':'');r.style.paddingLeft=(8+d*26)+'px';r.onclick=()=>{sel=sel===x?null:x;draw()};
+ if(x.k){const b=document.createElement('button');b.className='tw';b.innerHTML=ic.tw;b.ariaExpanded=x.open;b.ariaLabel='Show domains for '+x.n;b.onclick=ev=>{ev.stopPropagation();x.open=!x.open;draw()};r.append(b);r.insertAdjacentHTML('beforeend',`<span class="app" style="background:${x.c}">${x.l}</span>`)}else r.insertAdjacentHTML('beforeend','<span class="tw"></span>');
+ const sub=x.held?'paused, waiting for you':x.sub||'';r.insertAdjacentHTML('beforeend',`<span class="nm">${x.n}${sub?`<small>${sub}</small>`:''}</span>`);
+ const w=v=>v?Math.max(3,Math.min(44,Math.sqrt(v)*1.5)):0;r.insertAdjacentHTML('beforeend',x.r+x.s?`<span class="meter" title="Sent ${fmt(x.s)}, received ${fmt(x.r)}"><b class="s" style="width:${w(x.s)}px"></b><b class="r" style="width:${w(x.r)}px"></b></span><span class="amt">${fmt(x.s+x.r)}</span>`:'<span class="meter"></span><span class="amt"></span>');r.append(gate(x));return r}
+function match(k){const q=$('#q').value.trim().toLowerCase();if(q&&!(k.n+' '+k.a.n).toLowerCase().includes(q))return 0;if(only&&eff(k)!==only)return 0;if(pick&&(k.s+k.r===0||(k.id.charCodeAt(1)+k.n.length+Math.round(pick[0]/9))%3===0))return 0;return 1}
+function drawList(){const L=$('#list'),t=L.scrollTop;L.textContent='';T.forEach(a=>{const ks=a.k.filter(match);if(!ks.length)return;L.append(row(a,0));if(a.open||only||$('#q').value)ks.forEach(k=>L.append(row(k,1)))});if(!L.children.length)L.innerHTML='<p style="padding:20px;color:var(--ink2)">No connections match. Clear the search or filters to see everything.</p>';L.scrollTop=t}
+
+// map: coarse outlines sampled to dots
+const LAND=[[[-168,66],[-140,70],[-95,72],[-80,63],[-64,60],[-55,51],[-66,44],[-75,36],[-81,30],[-82,26],[-90,30],[-97,26],[-95,18],[-88,16],[-83,9],[-79,8],[-95,15],[-106,22],[-117,32],[-124,40],[-125,49],[-135,58],[-152,59],[-165,61]],[[-79,8],[-62,10],[-50,1],[-35,-7],[-39,-18],[-48,-27],[-58,-38],[-66,-46],[-70,-54],[-74,-48],[-71,-30],[-71,-18],[-81,-5]],[[-10,36],[-9,43],[-1,46],[4,52],[9,55],[6,61],[15,69],[28,71],[42,66],[60,69],[80,73],[105,77],[140,73],[170,70],[179,66],[162,60],[142,58],[136,46],[128,39],[122,39],[121,29],[109,20],[107,10],[101,7],[97,17],[90,22],[80,14],[77,8],[72,20],[66,25],[56,26],[58,20],[44,12],[36,28],[35,36],[27,37],[22,37],[13,42],[3,42]],[[-17,15],[-16,24],[-6,35],[10,37],[22,32],[33,31],[43,12],[51,12],[40,-4],[39,-16],[32,-28],[19,-34],[12,-17],[9,0],[4,6],[-8,5]],[[114,-22],[123,-17],[131,-12],[137,-12],[142,-11],[146,-19],[153,-27],[150,-37],[140,-38],[130,-32],[116,-35]],[[-52,60],[-42,60],[-22,70],[-20,80],[-50,82],[-68,76],[-54,68]],[[-5,50],[1,51],[-2,57],[-6,58]],[[131,32],[140,35],[142,43],[139,40]],[[96,5],[105,-5],[115,-8],[118,2],[110,2]],[[131,-2],[146,-6],[150,-10],[138,-8]],[[44,-25],[50,-15],[48,-25]],[[167,-46],[178,-38],[172,-43]]];
+const inside=(x,y,p)=>{let c=0;for(let i=0,j=p.length-1;i<p.length;j=i++){const[a,b]=p[i],[d,e]=p[j];if((b>y)!==(e>y)&&x<(d-a)*(y-b)/(e-b)+a)c=!c}return c};
+let dots='';for(let y=78;y>-56;y-=3.2)for(let x=-168;x<180;x+=3.2)if(LAND.some(p=>inside(x,y,p)))dots+=`<circle cx="${x.toFixed(1)}" cy="${(-y).toFixed(1)}" r=".95"/>`;
+const HOME=[77.2,28.6];
+function drawMap(){const by={};all().filter(match).forEach(k=>(by[k.p]??=[]).push(k));let g='';for(const p in by){const[n,x,y]=P[p],ks=by[p],hot=sel&&ks.some(k=>k===sel||k.a===sel),st=ks.every(k=>eff(k)==='deny')?'deny':ks.some(k=>k.held)?'ask':'ink2',o=sel&&!hot?.25:1,mx=(x+HOME[0])/2,my=-(y+HOME[1])/2-Math.hypot(x-HOME[0],y-HOME[1])*.22;
+ g+=`<g opacity="${o}"><path d="M${HOME[0]} ${-HOME[1]}Q${mx} ${my} ${x} ${-y}" fill="none" stroke="var(--${st})" stroke-width="${hot?1.3:.7}"/><circle cx="${x}" cy="${-y}" r="2.6" fill="var(--${st})" stroke="var(--mica)" stroke-width=".8"><title>${n}: ${ks.map(k=>k.a.n+' to '+k.n).join(', ')}</title></circle>${hot?`<text x="${x>90?x-4:x+4}" y="${-y-4}" font-size="6.5" text-anchor="${x>90?'end':'start'}" fill="var(--ink)">${n.split(',')[0]}</text>`:''}</g>`}
+ $('#map').innerHTML=`<svg viewBox="-130 -84 285 145" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Map of servers your apps are talking to"><g fill="var(--land)">${dots}</g>${g}<circle cx="${HOME[0]}" cy="${-HOME[1]}" r="3.4" fill="var(--ink)" stroke="var(--mica)"><title>You are here</title></circle></svg>`}
+function rl(c,t,s){return `<div class="rule"><span class="dot" style="background:var(--${c})"></span><div>${t}<br><span class="mut">${s}</span></div></div>`}
+function drawInsp(){const I=$('#insp');if(!sel){const c=v=>all().filter(k=>eff(k)===v).length,top=[...all()].sort((a,b)=>b.r+b.s-a.r-a.s).slice(0,3);
+ I.innerHTML=`<h2>All traffic</h2><p>${T.length} apps, ${all().length} domains</p><dl class="kv"><dt>Received</dt><dd>${fmt(T.reduce((x,a)=>x+a.r,0))}</dd><dt>Sent</dt><dd>${fmt(T.reduce((x,a)=>x+a.s,0))}</dd><dt>Undecided</dt><dd>${c('ask')}</dd><dt>Denied</dt><dd>${c('deny')}</dd></dl><h3>Most traffic</h3><dl class="kv">${top.map(k=>`<dt>${k.n}</dt><dd>${fmt(k.r+k.s)}</dd>`).join('')}</dl><p style="margin-top:18px">Select an app or domain to see who it is and which rules apply.</p>`;return}
+ const a=sel.a||sel,e=eff(sel),w={allow:'Allowed',deny:'Denied',ask:sel.held?'Paused, waiting for you':'No rule yet'}[e];
+ I.innerHTML=`<h2>${sel.n}</h2><p>${sel.a?'Contacted by '+a.n:w}</p><dl class="kv">${sel.a?`<dt>Status</dt><dd>${w}</dd>`:''}<dt>Received</dt><dd>${fmt(sel.r)}</dd><dt>Sent</dt><dd>${fmt(sel.s)}</dd>${sel.p?`<dt>Location</dt><dd>${P[sel.p][0]}</dd><dt>Port</dt><dd>${a.n==='Time sync'?'123 (UDP)':'443 (TCP)'}</dd>`:''}<dt>Publisher</dt><dd>${a.sig}</dd></dl><h3>Program</h3><p style="overflow-wrap:anywhere">${a.path}</p><h3>Rules that apply</h3>${(sel.a&&sel.st&&sel.st!=='ask'?rl(sel.st,`${sel.st==='allow'?'Allow':'Deny'} ${sel.n}`,'Wins: more specific'):'')+(a.st!=='ask'?rl(a.st,`${a.st==='allow'?'Allow':'Deny'} any connection`,sel.a&&sel.st&&sel.st!=='ask'?'Overruled here':'Applies'):'')||rl('ask','None','You will be asked')}`}
+
+// chart
+const N=120,rnd=(i,k)=>{const v=Math.sin(i*12.9898+k*78.233)*43758.5453;return v-Math.floor(v)};
+const D=Array.from({length:N},(_,i)=>{const b=Math.exp(-((i-38)**2)/60)*6+Math.exp(-((i-88)**2)/130)*7.4;return{r:.25+rnd(i,1)*.9+b*(.7+rnd(i,2)*.5),s:.05+rnd(i,3)*.35+b*.14}});
+const time=i=>{const s=(N-i)*5;return s>=60?`${Math.floor(s/60)} min ${s%60?s%60+' s ':''}ago`:`${s} s ago`};
+function drawChart(){const v=$('#plot'),W=v.clientWidth,H=v.clientHeight;if(!W||!H)return;const L=46,B=16,w=(W-L)/N,zero=(H-B)*.74,mx=10,y=m=>m/mx*zero,rr=(x,y0,h,up,c,o)=>{const bw=Math.max(1,Math.min(24,w-2)),q=Math.min(3,h,bw/2);return`<path opacity="${o}" fill="var(--${c})" d="${up?`M${x} ${y0}v${-(h-q)}q0 ${-q} ${q} ${-q}h${bw-2*q}q${q} 0 ${q} ${q}v${h-q}z`:`M${x} ${y0}v${h-q}q0 ${q} ${q} ${q}h${bw-2*q}q${q} 0 ${q} ${-q}v${-(h-q)}z`}"/>`};let g='';
+ [0,5,10].forEach(t=>g+=`<path d="M${L} ${(zero-y(t)+.5).toFixed(1)}H${W}" stroke="var(--line)"/><text x="${L-6}" y="${Math.max(9,zero-y(t)+4)}" text-anchor="end">${t}${t===10?' MB/s':''}</text>`);
+ D.forEach((d,i)=>{const o=pick&&(i<pick[0]||i>pick[1])?.25:1,x=L+i*w+1;g+=rr(x,zero-1,y(d.r),1,'recv',o)+rr(x,zero+1,Math.max(1,y(d.s)),0,'sent',o)});
+ [0,24,48,72,96].forEach(i=>g+=`<text x="${L+i*w}" y="${H-3}">${(N-i)*5/60} min ago</text>`);g+=`<text x="${W}" y="${H-3}" text-anchor="end">Now</text>`;v.innerHTML=g;v._={L,w}}
+let drag=null;const at=e=>{const r=$('#plot').getBoundingClientRect(),m=$('#plot')._;return Math.max(0,Math.min(N-1,Math.floor((e.clientX-r.left-m.L)/m.w)))};
+$('#plot').onpointerdown=e=>{drag=at(e);$('#plot').setPointerCapture(e.pointerId)};
+$('#plot').onpointermove=e=>{const i=at(e),t=$('#tip');if(drag!==null&&Math.abs(i-drag)>1){pick=[Math.min(i,drag),Math.max(i,drag)];drawChart()}t.classList.remove('hide');t.innerHTML=`<strong>${time(i)}</strong><br>Received ${D[i].r.toFixed(1)} MB/s<br>Sent ${D[i].s.toFixed(1)} MB/s`;const c=$('.chart').getBoundingClientRect();t.style.left=Math.min(c.width-150,e.clientX-c.left+14)+'px';t.style.top='34px'};
+$('#plot').onpointerup=e=>{if(drag!==null&&Math.abs(at(e)-drag)<=1)pick=null;drag=null;draw()};$('#plot').onpointerleave=()=>$('#tip').classList.add('hide');
+$('#clr').onclick=()=>{pick=null;draw()};
+$('#astable').onclick=e=>{const on=e.target.ariaPressed!=='true';e.target.ariaPressed=on;$('#plot').classList.toggle('hide',on);$('#tbl').classList.toggle('hide',!on);$('#tbl').innerHTML='<table><tr><th>When</th><th>Received MB/s</th><th>Sent MB/s</th></tr>'+D.map((d,i)=>`<tr><td>${time(i)}</td><td>${d.r.toFixed(1)}</td><td>${d.s.toFixed(1)}</td></tr>`).reverse().join('')+'</table>';drawChart()};
+
+// rules
+const R=[['deny','Microsoft Edge','data.microsoft.com','443','All','Forever','You created this from the monitor.'],['allow','Git via Visual Studio Code','github.com','443','Home','Until restart','Only applies when Visual Studio Code starts Git.'],['deny','Spotify','doubleclick.net','Any','All','Forever','You created this from an alert.'],['allow','Windows Update','microsoft.com, windowsupdate.com','80, 443','All','Forever','Part of Windows essentials. Can be turned off, not edited.'],['deny','Any app','Trackers and ads blocklist','Any','All','Forever','48,210 domains. Updated today.'],['allow','Any app','DNS servers','53','All','Forever','Part of Windows essentials. Without it, no name lookups work.'],['deny','Any app','Local network','Any','Public Wi-Fi','Forever','Only active on the Public Wi-Fi profile.'],['allow','Microsoft Edge','Any server','Any','All','Forever','You created this from an alert.'],['allow','Spotify','Any server','Any','All','Forever','You created this from an alert.']];let rs=0;
+function drawRules(){const q=$('#rq').value.toLowerCase();$('#rules').innerHTML='<table><thead><tr><th>Action</th><th>App</th><th>Server</th><th>Port</th><th>Profile</th><th>Lasts</th></tr></thead><tbody></tbody></table>';const b=$('#rules tbody');R.forEach((r,i)=>{if(!r.join(' ').toLowerCase().includes(q))return;const t=document.createElement('tr');t.className=rs===i?'sel':'';t.innerHTML=`<td><span class="act"><span class="dot" style="background:var(--${r[0]})"></span>${r[0]==='allow'?'Allow':'Deny'}</span></td>`+r.slice(1,6).map(c=>`<td>${c}</td>`).join('');t.onclick=()=>{rs=i;drawRules()};b.append(t)});const r=R[rs];
+ $('#rinsp').innerHTML=`<h2>${r[0]==='allow'?'Allow':'Deny'} ${r[1]}</h2><p>to reach ${r[2]}</p><dl class="kv"><dt>Direction</dt><dd>Outgoing</dd><dt>Port</dt><dd>${r[3]}</dd><dt>Profile</dt><dd>${r[4]}</dd><dt>Lasts</dt><dd>${r[5]}</dd></dl><h3>Notes</h3><p>${r[6]}</p><h3>Precedence</h3><p>Number ${rs+1} of ${R.length}. Specific servers beat domains, domains beat any server, and deny beats allow.</p><button class="btn">Edit rule</button>`}
+$('#side').innerHTML=['All rules|9|1','Undecided|4','Temporary|1'].map(b).join('')+'<h3>Rule groups</h3>'+['Windows essentials|2','My rules|6'].map(b).join('')+'<h3>Profiles</h3>'+['Home|1','Public Wi-Fi|1'].map(b).join('')+'<h3>Blocklists</h3>'+['Trackers and ads|48,210'].map(b).join('');
+function b(s){const[n,c,o]=s.split('|');return`<button ${o?'aria-current="true"':''}>${n}<em>${c}</em></button>`}$('#rq').oninput=drawRules;
+
+function draw(){drawList();drawMap();drawInsp();drawChart();$('#clr').classList.toggle('hide',!pick);$('#range').textContent=pick?`${time(pick[0])} to ${time(pick[1])}`:'Last 10 minutes'}
+$('#q').oninput=draw;[['#f-ask','ask'],['#f-deny','deny']].forEach(([s,v])=>$(s).onclick=()=>{only=only===v?null:v;$('#f-ask').ariaPressed=only==='ask';$('#f-deny').ariaPressed=only==='deny';draw()});
+[['#t-map','#map'],['#t-insp','#insp']].forEach(([x,p])=>$(x).onclick=()=>{const h=$(p).classList.toggle('hide');$(x).ariaPressed=!h;drawMap()});
+const modes=['Ask me','Allow quietly','Deny quietly'];$('#mode').onclick=()=>$('#mode').textContent=modes[(modes.indexOf($('#mode').textContent)+1)%3];
+$$('.seg').forEach(g=>g.onclick=e=>{if(e.target.tagName!=='BUTTON')return;[...g.children].forEach(c=>c.ariaPressed=c===e.target);if(g.id==='tmode')$('#mode').textContent=e.target.textContent});
+function show(s){const v=s==='rules'?'rules':'monitor';$$('.view').forEach(x=>x.classList.toggle('on',x.id==='v-'+v));$$('.nav button').forEach(x=>x.dataset.v===v?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));$('#scrim').classList.toggle('on',s==='alert');$('#tray').classList.toggle('on',s==='tray');$('#mini').classList.remove('on');$$('.switch [data-s]').forEach(x=>x.ariaPressed=x.dataset.s===s);v==='rules'?drawRules():draw();if(s==='alert')$('.big.a').focus({preventScroll:true})}
+$$('[data-s]').forEach(x=>x.onclick=()=>show(x.dataset.s));$$('.nav button').forEach(x=>x.onclick=()=>show(x.dataset.v));
+$('#more').onclick=e=>{const h=$('#det').classList.toggle('hide');$('#more').ariaExpanded=!h};
+$('#amin').onclick=()=>{show('monitor');$('#mini').classList.add('on')};$('#mini').onclick=()=>show('alert');
+function answer(v){setRule(T[0],v==='Allow'?'allow':'deny');T[0].open=true;show('monitor')}$$('[data-ans]').forEach(x=>x.onclick=()=>answer(x.dataset.ans));
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#scrim').classList.contains('on'))answer('Deny')});
+$('#theme').onclick=()=>{const d=document.documentElement,l=d.dataset.theme==='dark';d.dataset.theme=l?'light':'dark';$('#theme').textContent=l?'Switch to dark':'Switch to light'};
+addEventListener('resize',drawChart);show('monitor');
+</script>
+</body>
+</html>

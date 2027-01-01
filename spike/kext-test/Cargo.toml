@@ -1,0 +1,9 @@
+[package]
+name = "kexttest"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "THROWAWAY SPIKE: checks whether Portmaster's signed driver can pause connections on this PC"
+publish = false
+
+[dependencies]
