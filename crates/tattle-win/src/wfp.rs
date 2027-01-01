@@ -7,7 +7,7 @@ use crate::wide;
 use std::io;
 use std::net::IpAddr;
 use std::ptr::{null, null_mut};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tattle_core::fallback::Filter;
 use tattle_core::rule::{Direction, Protocol};
 use windows_sys::core::GUID;
@@ -201,13 +201,15 @@ impl Part {
     }
 }
 
-/// Replaces our filters by these, strongest first.
-pub fn apply(filters: &[Filter]) -> io::Result<()> {
+/// Replaces our filters by these, strongest first. After `by`, nothing changes any more.
+fn apply(filters: &[Filter], by: Instant) -> io::Result<()> {
     // Looking up files can take a while, so it comes before the change.
     let ready: Vec<_> = filters.iter().enumerate().filter_map(|(i, f)| {
         let program = match &f.program { Some(path) => vec![Condition::Program(app_id(path)?)], None => vec![] };
         Some(((filters.len() - i) as u64, f, program))
     }).collect();
+    let in_time = || if Instant::now() < by { Ok(()) } else { Err(io::Error::from(io::ErrorKind::TimedOut)) };
+    in_time()?;
     let change = Change::begin()?;
     change.remove_ours()?;
     if !ready.is_empty() { change.add_ours()?; }
@@ -218,6 +220,7 @@ pub fn apply(filters: &[Filter]) -> io::Result<()> {
             change.add(key, f.block, weight, &all)?;
         }
     }
+    in_time()?; // or the next service could find them after it removed ours
     change.commit()
 }
 
@@ -236,7 +239,7 @@ pub fn apply_saved(data: &DataDir) -> String {
     let data = data.clone();
     let done = at_most(PATIENCE, move || {
         let filters = data.read_blocks()?;
-        apply(&filters).map_err(|e| e.to_string()).map(|()| filters.len())
+        apply(&filters, Instant::now() + PATIENCE).map_err(|e| e.to_string()).map(|()| filters.len())
     });
     match done {
         None => "the permanent blocks took too long to apply".into(),
@@ -294,9 +297,14 @@ mod tests {
         assert!(app_id(r"C:\missing\x.exe").is_none());
     }
 
+    #[test]
+    fn late_blocks_are_not_applied() {
+        assert_eq!(apply(&[], Instant::now()).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
     /// Applying nothing changes nothing, and without administrator rights it is refused.
     #[test]
     fn refused_change_is_an_error_not_a_crash() {
-        for r in [apply(&[]), remove(), count().map(|n| assert_eq!(n, 0))] { if let Err(e) = r { assert_eq!(e.raw_os_error(), Some(5), "{e}"); } }
+        for r in [apply(&[], Instant::now() + PATIENCE), remove(), count().map(|n| assert_eq!(n, 0))] { if let Err(e) = r { assert_eq!(e.raw_os_error(), Some(5), "{e}"); } }
     }
 }

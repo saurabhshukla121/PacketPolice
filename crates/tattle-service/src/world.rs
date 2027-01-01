@@ -57,7 +57,7 @@ impl World for Windows {
         let age = now.saturating_sub(known.0);
         if age < Duration::from_secs(1) {
             let owner = known.1.owner_of(flow);
-            if owner.is_some() || age < Duration::from_millis(50) { return owner; }
+            if owner.is_some() || age < Duration::from_millis(5) { return owner; }
         }
         *known = (now, Sockets::now());
         known.1.owner_of(flow)
@@ -125,7 +125,7 @@ mod tests {
         let at = |port| Flow { protocol: 6, local: ([127, 0, 0, 1], port).into(), remote: ([127, 0, 0, 1], 9).into() };
         w.owner_of(&at(1));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(10));
         assert_eq!(w.owner_of(&at(listener.local_addr().unwrap().port())), Some(std::process::id()));
     }
 

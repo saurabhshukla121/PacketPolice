@@ -68,7 +68,7 @@ fn service_main(_: Vec<OsString>) {
     let r = recorder.clone();
     let engine = Arc::new(Engine::new(world.clone(), rules.clone(), boot_id(), move |n| r.tell(n)));
     let e = engine.clone();
-    match DnsLog::start(move |pid, answer| e.learn(&answer, Some(pid))) {
+    match DnsLog::start(move |pid, answer, at| e.learn(&answer, Some(pid), at)) {
         Ok(dns) => world.listen(Some(dns)),
         Err(e) => state.log(&format!("service: no DNS events from Windows: {e}")),
     }

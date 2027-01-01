@@ -301,7 +301,7 @@ fn burst(s: &StateDir) -> Res<Judged> {
 fn dns_delays() -> Res<()> {
     let (tell, seen) = mpsc::channel();
     let me = std::process::id();
-    let log = DnsLog::start(move |pid, answer| if pid == me { let _ = tell.send((answer.name, Instant::now())); })
+    let log = DnsLog::start(move |pid, answer, _| if pid == me { let _ = tell.send((answer.name, Instant::now())); })
         .map_err(|e| format!("Windows' DNS events: {e}"))?;
     sleep(Duration::from_millis(500));
     for flush in [false, true] {

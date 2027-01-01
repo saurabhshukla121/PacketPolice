@@ -14,14 +14,14 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
     SetThreadPriority, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, THREAD_PRIORITY_HIGHEST,
 };
-use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
+use windows_sys::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTimePrecise;
 
 const STILL_ACTIVE: u32 = 259;
 
 /// Time since Windows started, not counting sleep.
 pub fn awake() -> Duration {
     let mut ticks = 0u64; // of 100 ns
-    unsafe { QueryUnbiasedInterruptTime(&mut ticks) };
+    unsafe { QueryUnbiasedInterruptTimePrecise(&mut ticks) };
     Duration::from_nanos(ticks * 100)
 }
 

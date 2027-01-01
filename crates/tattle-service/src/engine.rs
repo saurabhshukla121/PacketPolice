@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use tattle_core::dns::{answer_in_packet, Answer};
 use tattle_core::message::{Command, Ended, Event, Flow, NewConn, Traffic, Verdict};
 use tattle_core::names::Names;
-use tattle_core::rule::{find, is_local, Action, App, Direction, Fact, Facts, Found, Need, Patience, Publisher, Rule};
+use tattle_core::rule::{find, is_local, same_program_path, Action, App, Direction, Fact, Facts, Found, Need, Patience, Publisher, Rule};
 use tattle_core::ruleset::{Mode, Ruleset};
 use tattle_win::clock::{awake, ProcId};
 use tattle_win::device::DriverLink;
@@ -24,6 +24,8 @@ const NAME_WAIT: Duration = Duration::from_millis(300);
 const NAMELESS: Duration = Duration::from_secs(600);
 /// A change is repeated after this time, because an earlier answer may have been on its way.
 const CONFIRM: Duration = Duration::from_millis(200);
+/// Two clocks are compared to tell whether a lookup came before a connection.
+const CLOCKS: Duration = Duration::from_millis(1);
 /// A process can start to host another service.
 const SERVICES_VALID: Duration = Duration::from_secs(30);
 /// Traffic counts of an ended connection can still arrive.
@@ -122,7 +124,7 @@ struct Inner {
     nameless: HashMap<IpAddr, Duration>,
     open: HashMap<Flow, Conn>,
     waiting: HashSet<Flow>,
-    unnamed: HashMap<IpAddr, HashSet<Flow>>,
+    by_address: HashMap<IpAddr, HashSet<Flow>>,
     programs: HashMap<ProcId, Known>,
     jobs: Vec<Job>,
     running: Vec<Job>,
@@ -136,6 +138,13 @@ struct Conn {
     about: Open,
     /// Events that wait for the answer, and since when.
     waiting: Option<(Duration, Vec<u64>)>,
+    begun: Duration,
+    /// It has waited for its name long enough.
+    name_done: bool,
+    /// When its own program asked for its name. None if that is a guess.
+    name_from: Option<Duration>,
+    /// Has a new name that the recorder does not know yet.
+    renamed: bool,
     last: Duration,
     ended: Option<Duration>,
 }
@@ -149,6 +158,12 @@ impl Conn {
             true if f.protocol == UDP && f.remote.port() == DNS && self.about.direction == Direction::Out => Verdict::AcceptPacket,
             true => Verdict::Accept,
         }
+    }
+
+    /// Nobody looks up the names of these.
+    fn nameless(&self) -> bool {
+        let (o, ip) = (&self.about, self.about.flow.remote.ip().to_canonical());
+        o.direction == Direction::In || o.already_open || o.flow.remote.port() == DNS || ip.is_loopback() || is_local(ip)
     }
 }
 
@@ -178,6 +193,8 @@ fn only_syn(packet: &[u8]) -> bool {
     let header = match packet.first().map(|b| b >> 4) { Some(4) => (packet[0] & 15) as usize * 4, _ => 40 };
     packet.get(header + 13).is_some_and(|flags| flags & 0x12 == 0x02)
 }
+
+fn is_named(path: &str, name: &str) -> bool { path.to_lowercase().ends_with(name) }
 
 /// A crash elsewhere must not stop the filtering, so a poisoned lock is used all the same.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -210,9 +227,13 @@ impl Engine {
     pub fn decide(&self, c: &NewConn) -> Option<Verdict> {
         let now = awake();
         if c.inbound && !c.at_connect && c.flow.protocol == UDP && c.flow.remote.port() == DNS {
-            if let Some(a) = answer_in_packet(&c.payload) {
-                let asker = lock(&self.inner).open.get(&c.flow).and_then(|o| o.about.program.clone());
-                self.learn_for(&a, asker.map(|p| p.process.path.clone()).as_deref());
+            // Anyone can send us a packet that looks like an answer.
+            let asked = |c: &&Conn| c.about.direction == Direction::Out && c.about.allowed && c.ended.is_none();
+            let asker = lock(&self.inner).open.get(&c.flow).filter(asked).map(|c| c.about.program.clone());
+            if let Some((asker, a)) = asker.and_then(|p| Some((p, answer_in_packet(&c.payload)?))) {
+                // Windows asks for others, and its DNS events tell later for whom.
+                let asker = asker.map(|p| p.process.path.clone()).filter(|p| !is_named(p, r"\svchost.exe"));
+                self.learn_for(&a, asker.as_deref(), now);
             }
         }
         let (direction, already_open) = match kind(c) {
@@ -223,11 +244,13 @@ impl Engine {
         if let Some(answer) = self.decide_known(c, already_open, now) { return answer; }
 
         let pid = if c.pid != 0 { Some(c.pid as u32) } else { self.world.owner_of(&c.flow) };
+        // Its program may just be opening the port, so this must not be the answer for all packets to come.
+        if pid.is_none() && direction == Direction::In && !already_open { return Some(self.decide_packet(c)); }
         let program = pid.and_then(|pid| self.world.process(pid)).map(|p| self.running(p));
         let mut inner = lock(&self.inner);
         if inner.open.len() >= MAX_OPEN { self.make_room(&mut inner); }
         let about = Open { flow: c.flow.clone(), direction, program, name: None, allowed: true, rule: None, review: true, already_open };
-        self.remember(&mut inner, Conn { about, waiting: Some((now, vec![c.id])), last: now, ended: None });
+        self.remember(&mut inner, Conn { about, waiting: Some((now, vec![c.id])), begun: now, name_done: false, name_from: None, renamed: false, last: now, ended: None });
         let mut commands = Vec::new();
         self.review(&mut inner, &c.flow, now, Patience::Wait, &mut commands);
         // The pump sends this one itself.
@@ -242,7 +265,9 @@ impl Engine {
         let mut inner = lock(&self.inner);
         let conn = inner.open.get_mut(&c.flow)?;
         let same_program = c.pid == 0 || conn.about.program.as_ref().is_some_and(|p| p.process.id.pid == c.pid as u32);
-        if already_open || (same_program && conn.ended.is_none()) {
+        // The other side may have sent first. Now the program itself wants to send.
+        let turned = c.at_connect && !c.inbound && conn.about.direction == Direction::In;
+        if already_open || (same_program && conn.ended.is_none() && !turned) {
             conn.last = now;
             if let Some((_, ids)) = &mut conn.waiting { ids.push(c.id); return Some(None); }
             return Some(Some(conn.verdict()));
@@ -261,15 +286,14 @@ impl Engine {
         let direction = if c.inbound { Direction::In } else { Direction::Out };
         let facts = facts(&c.flow, direction, None, Fact::Known(None), None);
         let allowed = lock(&self.inner).judge(&facts, Patience::GiveUp, false, self.boot).is_ok_and(|(allowed, ..)| allowed);
-        if allowed { Verdict::AcceptPacket } else { Verdict::Block }
+        if allowed { Verdict::AcceptPacket } else { Verdict::BlockPacket }
     }
 
     /// The entry for this process, made on its first connection.
     fn running(&self, p: Process) -> Arc<Running> {
         if let Some(k) = lock(&self.inner).programs.get(&p.id) { return k.program.clone(); }
-        let named = |path: &str, name: &str| path.to_lowercase().ends_with(name);
-        let is_service = named(&p.path, r"\svchost.exe")
-            || p.parent.and_then(|by| self.world.process(by.pid)).is_some_and(|by| named(&by.path, r"\services.exe"));
+        let is_service = is_named(&p.path, r"\svchost.exe")
+            || p.parent.and_then(|by| self.world.process(by.pid)).is_some_and(|by| is_named(&by.path, r"\services.exe"));
         let program = Running::new(p, is_service);
         if let Some(known) = self.world.known_publisher(&program.process) { let _ = program.publisher.set(known); }
         if program.process.parent.is_none() { let _ = program.started_by.set(None); }
@@ -301,19 +325,30 @@ impl Engine {
         commands
     }
 
-    /// A program with this number, if known, was told these addresses.
-    pub fn learn(&self, a: &Answer, pid: Option<u32>) {
+    /// A program with this number, if known, was told these addresses at this time.
+    pub fn learn(&self, a: &Answer, pid: Option<u32>, at: Duration) {
         let program = pid.and_then(|pid| self.world.process(pid));
-        self.learn_for(a, program.map(|p| p.path).as_deref());
+        self.learn_for(a, program.map(|p| p.path).as_deref(), at);
     }
 
-    fn learn_for(&self, a: &Answer, program: Option<&str>) {
+    fn learn_for(&self, a: &Answer, program: Option<&str>, at: Duration) {
         let (now, mut commands, mut inner) = (awake(), Vec::new(), lock(&self.inner));
-        inner.names.learn(a, program, now);
+        inner.names.learn(a, program, at);
+        let program = program.map(same_program_path);
         for ip in &a.addresses {
             let ip = ip.to_canonical();
             inner.nameless.remove(&ip);
-            for flow in inner.unnamed.get(&ip).cloned().unwrap_or_default() {
+            for flow in inner.by_address.get(&ip).cloned().unwrap_or_default() {
+                let conn = inner.open.get_mut(&flow).expect("forgotten in both places");
+                if conn.waiting.is_none() {
+                    // Only the last lookup of the same program before the connection says more than we knew.
+                    if at > conn.begun + CLOCKS || conn.name_from.is_some_and(|from| from >= at) || conn.nameless() { continue; }
+                    let own = conn.about.program.as_ref().map(|p| same_program_path(&p.process.path));
+                    if own.is_none() || own != program { continue; }
+                    conn.name_from = Some(at);
+                    if conn.about.name.as_ref() == Some(&a.name) { continue; }
+                    (conn.about.name, conn.renamed) = (Some(a.name.clone()), true);
+                }
                 self.review(&mut inner, &flow, now, Patience::Wait, &mut commands);
             }
         }
@@ -361,8 +396,8 @@ impl Engine {
         let old = |c: &Conn| match c.ended {
             _ if c.waiting.is_some() => false,
             Some(at) => now.saturating_sub(at) > KEEP_ENDED,
-            // Nobody reports the end of these.
-            None => (c.about.flow.protocol == UDP || !c.about.allowed) && now.saturating_sub(c.last) > IDLE,
+            // Nobody may report the end of these. But the driver keeps blocking without a word, so blocked ones stay.
+            None => c.about.flow.protocol == UDP && c.about.allowed && now.saturating_sub(c.last) > IDLE,
         };
         let gone: Vec<_> = inner.open.values().filter(|c| old(c)).map(|c| (c.about.flow.clone(), c.ended.is_some())).collect();
         for (flow, ended) in gone {
@@ -391,7 +426,7 @@ impl Engine {
             let known = || Known { program: p.clone(), flows: HashSet::new() };
             inner.programs.entry(p.process.id).or_insert_with(known).flows.insert(flow.clone());
         }
-        inner.unnamed.entry(flow.remote.ip().to_canonical()).or_default().insert(flow.clone());
+        inner.by_address.entry(flow.remote.ip().to_canonical()).or_default().insert(flow.clone());
         inner.waiting.insert(flow.clone());
         inner.open.insert(flow, conn);
     }
@@ -399,7 +434,11 @@ impl Engine {
     fn forget(&self, inner: &mut Inner, flow: &Flow) {
         let Some(conn) = inner.open.remove(flow) else { return };
         inner.waiting.remove(flow);
-        inner.has_name(flow);
+        let ip = flow.remote.ip().to_canonical();
+        if let Some(flows) = inner.by_address.get_mut(&ip) {
+            flows.remove(flow);
+            if flows.is_empty() { inner.by_address.remove(&ip); }
+        }
         if let Some(k) = conn.about.program.and_then(|p| inner.programs.get_mut(&p.process.id)) { k.flows.remove(flow); }
     }
 
@@ -407,12 +446,9 @@ impl Engine {
     fn review(&self, inner: &mut Inner, flow: &Flow, now: Duration, patience: Patience, commands: &mut Vec<Command>) {
         let Some(conn) = inner.open.get(flow).filter(|c| c.ended.is_none() || c.waiting.is_some()) else { return };
         let (about, waits) = (&conn.about, conn.waiting.is_some());
-        let name = match &about.name {
-            Some(n) => Fact::Known(Some(n.clone())),
-            None => inner.name(about, waits, now),
-        };
+        let (name, name_from) = inner.name(conn, now);
+        let found = match &name { Fact::Known(n) => Some((n.clone(), name_from)), Fact::Missing => None };
         let facts = facts(flow, about.direction, about.program.as_deref(), name, waits.then_some(now));
-        let found = match &facts.name { Fact::Known(Some(n)) if about.name.is_none() => Some(n.clone()), _ => None };
         let judged = inner.judge(&facts, patience, about.already_open, self.boot);
         let (program, already_open) = (about.program.clone(), about.already_open);
 
@@ -423,10 +459,9 @@ impl Engine {
                 _ => self.hurry_names(inner, facts),
             }
         }
-        let named = found.is_some();
-        if named { inner.has_name(flow); }
         let conn = inner.open.get_mut(flow).expect("still there");
-        if named { conn.about.name = found; }
+        if let Some((name, from)) = found { (conn.about.name, conn.name_from) = (name, from); }
+        let named = std::mem::take(&mut conn.renamed);
         let (allowed, rule, review) = match judged {
             Ok(answer) => answer,
             // It was there before us, so it may go on until we know better.
@@ -461,7 +496,13 @@ impl Engine {
         };
         if known { return; }
         let id = (need, Some(program.process.id));
-        if let Some(job) = inner.jobs.iter_mut().find(|j| j.id() == id) { job.urgent |= urgent; return; }
+        if let Some(job) = inner.jobs.iter_mut().find(|j| j.id() == id) {
+            if urgent && !job.urgent {
+                job.urgent = true;
+                self.new_job.notify_one(); // more threads may do it now
+            }
+            return;
+        }
         if inner.running.iter().any(|j| j.id() == id) { return; }
         let nowhere: SocketAddr = ([0, 0, 0, 0], 0).into();
         let flow = Flow { protocol: 0, local: nowhere, remote: nowhere };
@@ -535,12 +576,11 @@ impl Engine {
                 self.review(&mut inner, &flow, now, Patience::GiveUp, &mut commands);
                 continue;
             }
+            let conn = inner.open.get_mut(&flow).expect("it waits");
+            if since < NAME_WAIT || std::mem::replace(&mut conn.name_done, true) { continue; }
             let ip = flow.remote.ip().to_canonical();
-            if since < NAME_WAIT || inner.is_nameless(ip, now) { continue; }
-            inner.nameless.insert(ip, now + NAMELESS);
-            for flow in inner.unnamed.get(&ip).cloned().unwrap_or_default() {
-                self.review(&mut inner, &flow, now, Patience::Wait, &mut commands);
-            }
+            if inner.names.find(ip, None, now).is_none() { inner.nameless.insert(ip, now + NAMELESS); }
+            self.review(&mut inner, &flow, now, Patience::Wait, &mut commands);
         }
         while inner.confirm.front().is_some_and(|(due, _)| *due <= now) {
             let (_, flow) = inner.confirm.pop_front().expect("just seen");
@@ -568,22 +608,19 @@ impl Inner {
         }
     }
 
-    fn name(&self, o: &Open, waits: bool, now: Duration) -> Fact<Option<String>> {
-        let ip = o.flow.remote.ip().to_canonical();
-        if let Some(n) = self.names.find(ip, o.program.as_ref().map(|p| p.process.path.as_str())) { return Fact::Known(Some(n.into())); }
-        // Nobody looks these up.
-        let nameless = o.direction == Direction::In || o.already_open || o.flow.remote.port() == DNS || ip.is_loopback() || is_local(ip);
-        if !waits || nameless || self.is_nameless(ip, now) { Fact::Known(None) } else { Fact::Missing }
+    /// The name, and when its own program asked for it. Once answered, only [`Engine::learn_for`] changes it.
+    fn name(&self, c: &Conn, now: Duration) -> (Fact<Option<String>>, Option<Duration>) {
+        if c.waiting.is_none() { return (Fact::Known(c.about.name.clone()), c.name_from); }
+        let ip = c.about.flow.remote.ip().to_canonical();
+        let wait = !c.name_done && !c.nameless();
+        match self.names.find(ip, c.about.program.as_ref().map(|p| p.process.path.as_str()), c.begun + CLOCKS) {
+            Some(n) if !n.doubted || !wait => (Fact::Known(Some(n.name.into())), n.own),
+            None if !wait || self.is_nameless(ip, now) => (Fact::Known(None), None),
+            _ => (Fact::Missing, None),
+        }
     }
 
     fn is_nameless(&self, ip: IpAddr, now: Duration) -> bool { self.nameless.get(&ip).is_some_and(|until| *until > now) }
-
-    fn has_name(&mut self, flow: &Flow) {
-        let ip = flow.remote.ip().to_canonical();
-        let Some(flows) = self.unnamed.get_mut(&ip) else { return };
-        flows.remove(flow);
-        if flows.is_empty() { self.unnamed.remove(&ip); }
-    }
 
     fn waits(&self) -> impl Iterator<Item = (&Flow, Duration)> {
         self.waiting.iter().filter_map(|f| Some((f, self.open.get(f)?.waiting.as_ref()?.0)))
@@ -719,6 +756,14 @@ mod tests {
         p[33] = flags;
         p
     }
+    /// www.example.com is at the address of [`WEB`].
+    fn dns_reply() -> Vec<u8> {
+        let mut p = vec![0x45, 0, 0, 0, 0, 0, 0, 0, 64, 17, 0, 0, 1, 1, 1, 1, 10, 0, 0, 2, 0, 53, 0, 0, 0, 0, 0, 0];
+        p.extend([0, 1, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 3]);
+        p.extend(b"www\x07example\x03com\0\0\x01\0\x01\xC0\x0C\0\x01\0\x01\0\0\0\x3C\0\x04");
+        p.extend([93, 184, 216, 34]);
+        p
+    }
     fn answer(name: &str, ip: &str) -> Answer { Answer { name: name.into(), addresses: vec![ip.parse().unwrap()] } }
     fn quick() -> Fake { Fake { known: true, ..Default::default() } }
 
@@ -795,12 +840,7 @@ mod tests {
         let mut query = connect(1, 7, "1.1.1.1:53");
         query.flow.protocol = 17;
         assert_eq!(r.engine.decide(&query), Some(Verdict::AcceptPacket), "so that the answer comes past us");
-        let mut dns = vec![0, 1, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 3];
-        dns.extend(b"www\x07example\x03com\0\0\x01\0\x01\xC0\x0C\0\x01\0\x01\0\0\0\x3C\0\x04");
-        dns.extend([93, 184, 216, 34]);
-        let mut p = vec![0x45, 0, 0, 0, 0, 0, 0, 0, 64, 17, 0, 0, 1, 1, 1, 1, 10, 0, 0, 2, 0, 53, 0, 0, 0, 0, 0, 0];
-        p.extend(dns);
-        assert_eq!(r.engine.decide(&packet(2, query.flow.clone(), true, p)), Some(Verdict::AcceptPacket));
+        assert_eq!(r.engine.decide(&packet(2, query.flow.clone(), true, dns_reply())), Some(Verdict::AcceptPacket));
         assert_eq!(r.ask(3, 8, WEB), Some(Verdict::Block));
         assert_eq!(r.opened().last().unwrap().name.as_deref(), Some("www.example.com"));
         assert_eq!(r.opened().len(), 2, "the answer is part of the question's connection");
@@ -817,7 +857,7 @@ mod tests {
         for remote in ["192.168.1.1:80", "127.0.0.1:80", "1.1.1.1:53"] {
             assert_eq!(r.ask(3, 7, remote), Some(Verdict::Accept), "nobody looks up {remote}");
         }
-        r.engine.learn(&answer("example.com", "93.184.216.34"), None);
+        r.engine.learn(&answer("example.com", "93.184.216.34"), None, awake());
         assert_eq!(r.ask(4, 7, WEB), Some(Verdict::Block), "now it has a name");
     }
 
@@ -832,13 +872,116 @@ mod tests {
     #[test]
     fn name_that_comes_in_time_or_late_is_applied() {
         let r = Run::new(quick(), Mode::SilentAllow, vec![domain("example.com", Action::Deny)]);
+        let asked = awake();
         assert_eq!(r.ask(1, 7, WEB), None);
-        r.engine.learn(&answer("example.com", "93.184.216.34"), Some(7));
+        r.engine.learn(&answer("example.com", "93.184.216.34"), Some(7), asked);
         assert_eq!(r.sent(), [Command::Verdict(1, Verdict::Block)]);
+        let asked = awake();
         assert_eq!(r.ask(2, 7, "93.184.216.35:443"), None);
         r.wait_for(&Command::Verdict(2, Verdict::Accept), 900 * MS);
-        r.engine.learn(&answer("example.com", "93.184.216.35"), Some(7));
+        r.engine.learn(&answer("example.com", "93.184.216.35"), Some(7), asked);
         r.wait_for(&Command::Update(connect(2, 7, "93.184.216.35:443").flow, Verdict::Block), 5 * MS);
+    }
+
+    #[test]
+    fn dns_answers_nobody_asked_for_are_not_believed() {
+        let r = Run::new(quick(), Mode::SilentAllow, vec![domain("example.com", Action::Deny), Rule { server: Server::Range("9.9.9.9".parse().unwrap(), 32), ..rule(Action::Deny) }]);
+        assert_eq!(r.engine.decide(&NewConn { flow: flow(17, 5001, "9.9.9.9:53"), ..connect(1, 7, WEB) }), Some(Verdict::Block));
+        for (port, from) in [(5000, "1.1.1.1:53"), (5001, "9.9.9.9:53")] { r.engine.decide(&packet(2, flow(17, port, from), true, dns_reply())); }
+        assert_eq!(r.ask(3, 7, WEB), None, "the name is still unknown");
+    }
+
+    /// Two names share the address, and Windows tells late who asked for the second.
+    #[test]
+    fn the_name_asked_for_last_decides_on_a_shared_address() {
+        let host = |name: &str, action| Rule { server: Server::Host(name.into()), ..rule(action) };
+        let r = Run::new(quick(), Mode::SilentAllow, vec![host("ads.com", Action::Deny)]);
+        let ip = "93.184.216.34";
+        r.engine.learn(&answer("good.com", ip), Some(7), awake());
+        assert_eq!(r.ask(1, 7, WEB), Some(Verdict::Accept));
+        sleep(10 * MS);
+        r.engine.learn(&answer("ads.com", ip), None, awake());
+        let asked = awake();
+        assert_eq!(r.ask(2, 7, WEB), None, "it may have been this program");
+        r.engine.learn(&answer("ads.com", ip), Some(7), asked);
+        assert_eq!(r.sent(), [Command::Verdict(2, Verdict::Block)], "and the first connection goes on");
+    }
+
+    #[test]
+    fn doubt_about_a_name_ends_after_the_name_wait() {
+        let r = Run::new(quick(), Mode::SilentAllow, vec![domain("ads.com", Action::Deny)]);
+        r.engine.learn(&answer("good.com", "93.184.216.34"), Some(7), awake());
+        r.engine.learn(&answer("ads.com", "93.184.216.34"), None, awake());
+        assert_eq!(r.ask(1, 7, WEB), None);
+        let at = r.wait_for(&Command::Verdict(1, Verdict::Accept), 900 * MS);
+        assert!(at >= 250 * MS && at < 600 * MS, "{at:?}");
+        assert_eq!(r.opened()[0].name.as_deref(), Some("good.com"));
+        assert_eq!(r.ask(2, 7, WEB), None, "the address did not become nameless");
+    }
+
+    /// Windows had the answer already, so nothing hinted at the lookup.
+    #[test]
+    fn a_wrong_name_is_corrected_when_windows_tells_who_asked() {
+        let r = Run::new(quick(), Mode::SilentAllow, vec![domain("ads.com", Action::Deny)]);
+        r.engine.learn(&answer("good.com", "93.184.216.34"), Some(7), awake());
+        let asked = awake();
+        assert_eq!(r.ask(1, 7, WEB), Some(Verdict::Accept));
+        r.engine.learn(&answer("ads.com", "93.184.216.34"), Some(7), asked);
+        r.wait_for(&Command::Update(connect(1, 7, WEB).flow, Verdict::Block), 5 * MS);
+        assert!(matches!(r.notes.lock().unwrap().last(), Some(Note::Changed(o)) if o.name.as_deref() == Some("ads.com")));
+    }
+
+    #[test]
+    fn later_lookups_leave_open_connections_alone() {
+        let r = Run::new(quick(), Mode::SilentAllow, vec![domain("ads.com", Action::Deny)]);
+        r.engine.inner.lock().unwrap().nameless.insert("93.184.216.34".parse().unwrap(), Duration::MAX);
+        assert_eq!(r.ask(1, 7, WEB), Some(Verdict::Accept));
+        sleep(20 * MS);
+        for pid in [None, Some(8), Some(7)] { r.engine.learn(&answer("ads.com", "93.184.216.34"), pid, awake()); }
+        assert!(r.sent().is_empty(), "{:?}", r.sent());
+        r.engine.set_rules(set(Mode::SilentAllow, vec![domain("ads.com", Action::Deny)])).iter().for_each(|c| panic!("{c:?}"));
+    }
+
+    #[test]
+    fn blocked_udp_is_remembered_as_long_as_the_driver_blocks_it() {
+        let r = Run::new(quick(), Mode::SilentAllow, vec![program(7, Action::Deny)]);
+        let udp = |id, pid| NewConn { flow: flow(17, local_port(id), WEB), ..connect(id, pid, WEB) };
+        assert_eq!((r.engine.decide(&udp(1, 7)), r.engine.decide(&udp(2, 8))), (Some(Verdict::Block), Some(Verdict::Accept)));
+        r.engine.forget_old(awake() + Duration::from_secs(3600));
+        assert!(!r.engine.inner.lock().unwrap().open.contains_key(&udp(2, 8).flow), "an idle allowed one goes");
+        assert_eq!(r.engine.set_rules(set(Mode::SilentAllow, vec![])), [Command::Update(udp(1, 7).flow, Verdict::Accept)]);
+    }
+
+    #[test]
+    fn incoming_packet_without_a_known_program_is_answered_for_itself_only() {
+        for (mode, want) in [(Mode::SilentAllow, Verdict::AcceptPacket), (Mode::SilentDeny, Verdict::BlockPacket)] {
+            let r = Run::new(quick(), mode, vec![]);
+            for (protocol, payload) in [(17, vec![]), (6, tcp(0x02))] {
+                assert_eq!(r.engine.decide(&packet(1, flow(protocol, 68, "93.184.216.34:67"), true, payload)), Some(want));
+            }
+            assert!(r.engine.inner.lock().unwrap().open.is_empty() && r.opened().is_empty());
+        }
+    }
+
+    #[test]
+    fn udp_that_turns_outgoing_is_judged_again() {
+        let out = Rule { direction: Some(Direction::Out), ..program(7, Action::Deny) };
+        let r = Run::new(Fake { owner: Some(7), ..quick() }, Mode::SilentAllow, vec![out]);
+        let f = flow(17, 5000, WEB);
+        assert_eq!(r.engine.decide(&packet(1, f.clone(), true, vec![])), Some(Verdict::Accept));
+        assert_eq!(r.engine.decide(&NewConn { flow: f, ..connect(2, 7, WEB) }), Some(Verdict::Block));
+    }
+
+    #[test]
+    fn a_waiting_check_that_becomes_urgent_starts_at_once() {
+        let r = Run::new(Fake { slow: 400 * MS, ..Default::default() }, Mode::SilentAllow, vec![Rule { ports: Some((443, 443)), ..program(3, Action::Deny) }]);
+        for pid in [1, 2, 3] { // nobody waits for these checks, and the first two take all threads there are for that
+            assert_eq!(r.ask(pid as u64, pid, "192.168.1.1:80"), Some(Verdict::Accept));
+            sleep(30 * MS);
+        }
+        assert_eq!(r.ask(4, 3, "192.168.1.1:443"), None);
+        let at = r.wait_for(&Command::Verdict(4, Verdict::Block), 1200 * MS);
+        assert!(at < 600 * MS, "{at:?}");
     }
 
     #[test]
@@ -852,7 +995,7 @@ mod tests {
         assert_eq!(ask(4, flow(17, 5000, far), true, vec![]), Some(Verdict::Block), "incoming UDP");
         assert_eq!(ask(5, flow(17, 50002, WEB), false, vec![]), Some(Verdict::Accept), "already open");
         assert_eq!(ask(6, flow(1, 0, "93.184.216.34:0"), true, vec![]), Some(Verdict::AcceptPacket), "built-in rule");
-        assert_eq!(ask(7, flow(47, 0, "93.184.216.34:0"), true, vec![]), Some(Verdict::Block));
+        assert_eq!(ask(7, flow(47, 0, "93.184.216.34:0"), true, vec![]), Some(Verdict::BlockPacket));
         let seen: Vec<_> = r.opened().iter().map(|o| (o.direction, o.already_open, o.program.is_some())).collect();
         let (i, o) = (Direction::In, Direction::Out);
         assert_eq!(seen, [(i, false, true), (i, true, true), (o, true, true), (i, false, true), (o, true, true)]);
@@ -970,7 +1113,7 @@ mod tests {
         assert_eq!(r.engine.inner.lock().unwrap().open.len(), 1);
         r.engine.forget_old(now + 11_000 * MS);
         let inner = r.engine.inner.lock().unwrap();
-        assert!(inner.open.is_empty() && inner.unnamed.is_empty() && inner.programs.values().all(|k| k.flows.is_empty()));
+        assert!(inner.open.is_empty() && inner.by_address.is_empty() && inner.programs.values().all(|k| k.flows.is_empty()));
         let notes = r.notes.lock().unwrap();
         assert!(matches!(&notes[1..], [Note::Ended(a), Note::Traffic(b)] if *a == f && b[0].received == 2), "{notes:?}");
     }

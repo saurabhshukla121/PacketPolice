@@ -53,6 +53,8 @@ pub enum Verdict {
     AcceptPacket = 2,
     Accept = 3,
     Block = 5,
+    /// This packet only.
+    BlockPacket = 4,
 }
 
 #[derive(Debug, Clone, PartialEq)]
