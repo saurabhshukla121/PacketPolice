@@ -1,0 +1,26 @@
+[package]
+name = "tattle-win"
+description = "The driver, the Windows service manager and the state both services share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tattle-core = { path = "../tattle-core" }
+sha2 = "0.11.3"
+
+[dependencies.windows-sys]
+version = "0.101.0"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+]
